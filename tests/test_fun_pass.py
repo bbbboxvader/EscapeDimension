@@ -137,15 +137,37 @@ class PatrolAndFire(unittest.TestCase):
         g.player.x,g.player.y=200,300
         return g,e
 
-    def test_unaware_guards_pace_their_post_and_face_where_they_walk(self):
+    def test_3d_patrol_walks_a_round_on_the_floor_plane_and_faces_its_heading(self):
+        from math import atan2,cos,sin
         g,e=self.guard()
-        xs=[]
-        for _ in range(600):
-            g.tick(.02);xs.append(e.x)
-            heading=0 if e.patrol_dir>0 else pi
-            self.assertLess(abs(e.look_angle-heading),.3)
+        trail=[]
+        for _ in range(900):
+            before=e.x,e.y
+            g.tick(.02);trail.append((e.x,e.y))
+            mx,my=e.x-before[0],e.y-before[1]
+            if abs(mx)+abs(my)>.5:
+                heading=atan2(my,mx)
+                self.assertLess(abs(atan2(sin(e.look_angle-heading),cos(e.look_angle-heading))),.3)
+        xs=[x for x,_ in trail];ys=[y for _,y in trail]
         self.assertGreater(max(xs)-min(xs),PATROL_RANGE*1.5)
+        self.assertGreater(max(ys)-min(ys),PATROL_RANGE*.9)
         self.assertLessEqual(max(abs(x-1000) for x in xs),PATROL_RANGE+5)
+
+    def test_3d_patrol_goes_around_cover_and_chasms(self):
+        from hazards import Seam
+        g,e=self.guard()
+        g.obstacles=[(1060,250,1100,420)];g.seams=[Seam((880,330,940,520))]
+        for _ in range(900):
+            g.tick(.02)
+            self.assertFalse(any(g.overlap(e.box,r) for r in g.movement_solids(e)))
+        self.assertTrue(e.alive)
+
+    def test_2d_patrol_still_paces_left_and_right(self):
+        g=arena();g.grace=0;e=Actor(1000,176,'sentry',home_x=1000,alerted=False);g.enemies=[e]
+        g.player.x=200
+        ys=set()
+        for _ in range(400):g.tick(.02);ys.add(round(e.y,3))
+        self.assertEqual(ys,{176.0})
 
     def test_2d_patrol_turns_at_ledges_instead_of_falling(self):
         g=arena();g.grace=0

@@ -123,7 +123,10 @@ class Actor:
     sees_player: bool = False
     fall: float = 0.0
     home_x: float | None = None
+    home_y: float | None = None
     patrol_dir: int = 1
+    patrol_index: int = 0
+    patrol_stuck: float = 0.0
     last_seen: tuple | None = None
     search_left: float = 0.0
 
@@ -505,6 +508,9 @@ class Game:
         self.bomb_clock=2.2
         self.knives=[]
         self.settle_initial_layout()
+        for i,e in enumerate(self.enemies):
+            e.home_y=e.y
+            e.patrol_index=i%4
         if self.command_window:
             self.player.x,self.player.y=self.room['spawn']
             for e in self.enemies:
@@ -1547,6 +1553,9 @@ class Game:
         if self.view_turn or e.home_x is None or e.kind in BOSS_KINDS:
             self.move_actor(e,0,0,dt,self.mode==2)
             return
+        if self.mode!=2:
+            self.patrol_plane(e,dt)
+            return
         if (e.x-e.home_x)*e.patrol_dir>=PATROL_RANGE:e.patrol_dir*=-1
         if self.mode==2 and self.actor_grounded(e) and not self.supported_ahead(e,e.patrol_dir):
             e.patrol_dir*=-1
@@ -1556,6 +1565,34 @@ class Game:
         if abs(e.x-before)<abs(step)*.3:e.patrol_dir*=-1
         sway=.22*sin(self.world_time*1.4+e.home_x*.01)
         e.look_angle=(0. if e.patrol_dir>0 else pi)+sway
+
+    def patrol_points(self, e):
+        """3D: a diamond round on the floor plane around the post (right, down, left, up)."""
+        hy=e.home_y if e.home_y is not None else e.y
+        left,bottom,right,top=self.movement_bounds(e)
+        reach=PATROL_RANGE*.7
+        raw=((e.home_x+PATROL_RANGE,hy),(e.home_x,hy-reach),(e.home_x-PATROL_RANGE,hy),(e.home_x,hy+reach))
+        return [(clamp(x,left+e.half_width+2,right-e.half_width-2),
+                 clamp(y,bottom+PLAYER_HALF+1,top-e.head_height-1)) for x,y in raw]
+
+    def patrol_plane(self, e, dt):
+        points=self.patrol_points(e)
+        tx,ty=points[e.patrol_index%4]
+        before=e.x,e.y
+        self.chase(e,PATROL_SPEED,dt,target=(tx,ty))
+        mx,my=e.x-before[0],e.y-before[1]
+        moved=hypot(mx,my)
+        if moved>.01:
+            sway=.18*sin(self.world_time*1.4+e.home_x*.01)
+            e.look_angle=atan2(my,mx)+sway
+            e.patrol_stuck=0.
+        else:
+            e.patrol_stuck+=dt
+        # Next corner when reached; skip corners blocked by cover or chasms.
+        if hypot(tx-e.x,ty-e.y)<14 or e.patrol_stuck>.8:
+            e.patrol_index=(e.patrol_index+1)%4
+            e.patrol_stuck=0.
+            e.route.clear();e.nav_left=0
 
     def fire_guard(self, enemy, angle, speed, style='normal'):
         dx,dy=cos(angle),sin(angle)
