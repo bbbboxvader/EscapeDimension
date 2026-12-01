@@ -715,7 +715,7 @@ class Game:
                 enemy.vy = 0.0
         if mode == 4:
             self.time_left, self.selected = 10.0, 0
-            self.message('각성: Z/X 공간 회전 / ←→ 과거 선택 / Space 이동' if self.awakened else '정지 중에도 10초 제한은 흐릅니다. ←→로 과거 선택, Space로 이동',4.5)
+            self.message('각성: Z/X 공간 회전 / 휠·←→ 과거 선택 / Space 이동' if self.awakened else '정지 중에도 10초 제한은 흐릅니다. 휠·←→로 과거 선택, Space로 이동',4.5)
         self.events.append("switch")
         return True
 

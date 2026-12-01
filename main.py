@@ -222,7 +222,7 @@ class App:
                 self.activate_menu()
 
     def wheel_dimension(self, notches):
-        """Wheel up: 2D -> 3D -> 4D, wheel down: back. One step per notch burst."""
+        """Wheel up: 2D -> 3D -> 4D, wheel down: 3D -> 2D. In 4D the wheel selects the past instead."""
         g=self.game
         if (not notches or g.state!='playing' or self.paused or self.help or self.intro.active
                 or self.ui_time<self.wheel_ready):
@@ -600,7 +600,11 @@ class App:
                     button=self.pause_button_at(self.mouse)
                     if button is not None:self.pause_focus=button
             elif event.type == p.SDL_MOUSEWHEEL:
-                self.wheel_dimension(event.y)
+                if self.game.mode==4:
+                    # 4D keeps the wheel for choosing the past position to travel to.
+                    if self.ui_time>=self.wheel_ready and not self.paused and not self.help:
+                        self.game.select_rewind(-event.y)
+                else:self.wheel_dimension(event.y)
             elif event.type == p.SDL_MOUSEBUTTONDOWN:
                 self.mouse=(event.x,HEIGHT-event.y)
                 if self.intro.active:
@@ -839,7 +843,7 @@ class App:
             color=PURPLE if safe else RED
             p.draw_circle(tx,95,7 if i==g.selected else 4,*color,255,i==g.selected)
         ago,x,y,safe=points[g.selected]
-        self.text(f"{ago:g}초 전 / {g.precision:g}초 간격  ·  ←→·클릭 선택 / Space 이동",334,65,16,PURPLE if safe else RED)
+        self.text(f"{ago:g}초 전 / {g.precision:g}초 간격  ·  휠·←→·클릭 선택 / Space 이동",334,65,16,PURPLE if safe else RED)
 
     def world(self):
         """Project an isolated render copy through the same camera used by aiming."""
@@ -1399,7 +1403,7 @@ class App:
                 "3D에서 C 칼 배치 / 2D에서 낙하 / E 칼·보급품 회수",
                 "Shift 구르기 / Q 상자 / G 수류탄 / R 칼 되감기",
                 "검은 경계: 2D 벽·3D 낭떠러지 / 파란 펜스: 3D 벽·2D 통과",
-                "휠: 차원 전환 / 4D: ←→ 선택·Space 이동 / 각성 후 Z/X 회전"],"닫기  ·  F1 / Esc")
+                "휠: 2D·3D에서 차원 전환 / 4D: 휠·←→ 선택·Space 이동 / Z/X 회전"],"닫기  ·  F1 / Esc")
         if self.game.state=='title':
             x,y=self.mouse
             for offset in range(7):
