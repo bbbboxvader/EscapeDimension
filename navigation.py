@@ -27,8 +27,13 @@ class Navigator:
                 and not any(l+.01<x<r-.01 and b+.01<y<t-.01 for l,b,r,t in self.rects))
 
     def clear(self, a, b):
-        return not any(self.segment_test(*a,*b,(l+.01,d+.01,r-.01,t-.01)) is not None
-                       for l,d,r,t in self.rects)
+        (ax,ay),(bx,by)=a,b
+        lx,hx=(ax,bx) if ax<bx else (bx,ax);ly,hy=(ay,by) if ay<by else (by,ay)
+        test=self.segment_test
+        for l,d,r,t in self.rects:
+            if r<=lx or l>=hx or t<=ly or d>=hy:continue
+            if test(ax,ay,bx,by,(l+.01,d+.01,r-.01,t-.01)) is not None:return False
+        return True
 
     def route(self, start, goal):
         if not self.free(start) or not self.free(goal):

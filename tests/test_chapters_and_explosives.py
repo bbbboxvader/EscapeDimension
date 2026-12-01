@@ -5,7 +5,7 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from core import Game,Actor,Crate,Bullet,Grenade,BOSS_KINDS,LEFT,RIGHT,BOTTOM,TOP
-from camera import Camera
+from camera import Camera, VIEW_LEFT, VIEW_BOTTOM, VIEW_RIGHT, VIEW_TOP
 
 def arena():
     g=Game();g.start();g.obstacles=[];g.crates=[];g.supplies=[];g.seams=[]
@@ -41,10 +41,10 @@ class CampaignTests(unittest.TestCase):
     def test_far_enemies_do_not_attack_at_chapter_entry(self):
         g=Game();g.start();g.set_mode(3);g.grace=0
         e=next(e for e in g.enemies if e.x>1500)
-        before=e.x,e.y,e.timer
         for _ in range(100):g.tick(.02)
-        self.assertEqual(before,(e.x,e.y,e.timer))
-        self.assertFalse(e.alerted)
+        # Far guards patrol around their post but never spot or shoot the entering player.
+        self.assertFalse(e.alerted);self.assertFalse(g.bullets)
+        self.assertLessEqual(abs(e.x-e.home_x),200)
 
     def test_midboss_blocks_progress_until_all_enemies_defeated(self):
         g=Game();g.room_index=5;g.load_room();g.grace=100
@@ -130,12 +130,17 @@ class ExplosiveTests(unittest.TestCase):
         self.assertTrue(owner.alive);self.assertFalse(victim.alive)
 
     def test_grenadier_telegraphs_before_launch(self):
-        g=arena();g.grace=0;e=Actor(700,300,'grenadier',timer=.35,facing=4)
+        from core import GRENADE_VOLLEY,VOLLEY_RELOAD
+        g=arena();g.grace=0;e=Actor(700,300,'grenadier',timer=.35,facing=4,ammo=GRENADE_VOLLEY)
         g.enemies=[e];g.player=Actor(300,300)
         g.update_enemies(.05)
         self.assertTrue(e.winding);self.assertFalse(g.grenades)
-        e.grenade_left=.01;g.update_enemies(.02)
-        self.assertEqual(len(g.grenades),1);self.assertIn('grenade',g.events)
+        for _ in range(120):
+            g.update_enemies(.02)
+        self.assertIn('grenade',g.events)
+        self.assertEqual(g.events.count('grenade'),GRENADE_VOLLEY)
+        self.assertEqual(e.ammo,0);self.assertGreater(e.reload_left,0)
+        self.assertFalse(any(ev=='enemy_shot' for ev in g.events))
 
     def test_grenade_can_fly_beyond_original_screen_bounds(self):
         g=arena();g.grenades=[Grenade(2000,900,100,0,3,flight_time=5)]
@@ -185,13 +190,14 @@ class CameraTests(unittest.TestCase):
     def test_camera_scrolls_and_keeps_aim_transform_invertible(self):
         c=Camera();c.follow(Actor(2000,800),(76,154,3200,1178))
         self.assertGreater(c.x,0);self.assertGreater(c.y,0)
-        for p in [(0,0),(700,350),(1204,666)]:
+        for p in [(0,0),(700,350),(1280,800)]:
             self.assertEqual(c.to_screen(*c.to_world(*p)),p)
 
     def test_camera_is_clamped_to_room_edges(self):
         c=Camera();bounds=(76,154,3200,1178)
-        c.follow(Actor(90,176),bounds);self.assertEqual((c.x,c.y),(0,0))
+        # The room edge sits exactly on the window edge at both ends.
+        c.follow(Actor(90,176),bounds);self.assertEqual((c.x,c.y),(76-VIEW_LEFT,154-VIEW_BOTTOM))
         c.follow(Actor(3190,1150),bounds)
-        self.assertEqual((c.x,c.y),(3200-RIGHT,1178-TOP))
+        self.assertEqual((c.x,c.y),(3200-VIEW_RIGHT,1178-VIEW_TOP))
 
 if __name__=='__main__':unittest.main()

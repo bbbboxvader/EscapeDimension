@@ -32,7 +32,8 @@ class DimensionMechanicsTests(unittest.TestCase):
         for _ in range(16):game.tick(.05)
         self.assertTrue(game.start_roll((1,0)))
         for _ in range(6):game.tick(.04)
-        self.assertEqual(game.player.x,525)
+        # 3D chasms are no longer walls: rolling over the edge is a fatal fall.
+        self.assertEqual(game.state,'dead');self.assertEqual(game.death_cause,'pit')
 
     def test_gravity_lock_needs_2d_and_rewinds_weight_smoothly(self):
         game=Game()
@@ -75,8 +76,12 @@ class DimensionMechanicsTests(unittest.TestCase):
         self.assertFalse(game.jump())
         game.explode(Grenade(540,195,0,0))
         self.assertFalse(game.seams[0].broken)
-        for _ in range(10):game.tick(.05,(1,0))
-        self.assertEqual(game.player.x,545)
+        # Walking into the 3D chasm is a fatal fall (checked on a copy of the room).
+        import copy
+        fall=copy.deepcopy(game)
+        for _ in range(10):fall.tick(.05,(1,0))
+        self.assertEqual(fall.state,'dead');self.assertEqual(fall.death_cause,'pit')
+        self.assertLess(fall.player.x,780)
         self.assertFalse(game.safe_position(665,220))
         game.set_mode(2)
         game.throw_knife((700,200))
