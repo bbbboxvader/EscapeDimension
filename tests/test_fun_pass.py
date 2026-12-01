@@ -175,5 +175,23 @@ class PatrolAndFire(unittest.TestCase):
         self.assertIsNone(e.last_seen)
 
 
+class TimeTravelPortal(unittest.TestCase):
+    def test_rewind_opens_portals_at_departure_and_arrival_then_they_fade(self):
+        from core import PORTAL_LIFE
+        g=arena();g.set_mode(3);g.player.x,g.player.y=300,300
+        for _ in range(60):g.tick(.02,(1,0))
+        g.set_mode(4);start=(g.player.x,g.player.y)
+        for _ in range(10):g.tick(.02,(1,0))
+        start=(g.player.x,g.player.y)
+        g.select_rewind(index=len(g.rewind_points())-1)
+        self.assertTrue(g.rewind())
+        kinds={k:(x,y) for x,y,life,k in g.effects if k.startswith('portal')}
+        self.assertEqual(kinds['portal_out'],(start[0],start[1]+30))
+        self.assertEqual(kinds['portal_in'],(g.player.x,g.player.y+30))
+        self.assertEqual(g.last_rewind,(*kinds['portal_out'],*kinds['portal_in']))
+        for _ in range(int(PORTAL_LIFE/.02)+2):g.tick(.02)
+        self.assertFalse([k for *_,k in g.effects if k.startswith('portal')])
+
+
 if __name__=='__main__':
     unittest.main()

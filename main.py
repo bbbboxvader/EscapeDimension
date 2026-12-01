@@ -37,7 +37,7 @@ from sdl2.sdlttf import TTF_RenderUTF8_Blended
 
 from core import (Game, WIDTH, HEIGHT, LEFT, RIGHT, BOTTOM, TOP, clamp,
                   ENEMY_RELOAD_TIME, DEATH_DURATION, ROLL_DURATION, ROLL_COOLDOWN,
-                  BOSS_KINDS, Grenade, COMBO_WINDOW)
+                  BOSS_KINDS, Grenade, COMBO_WINDOW, PORTAL_LIFE)
 from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
                      deform_upper_point, deform_patient_look,
                      patient_knife_frame, patient_walk_frame)
@@ -89,6 +89,7 @@ class App:
         self.trauma = 0.0
         self.hurt_flash = 0.0
         self.shake = (0.0, 0.0)
+        self.rift = None
         p.open_canvas(WIDTH, HEIGHT, sync=True)
         api.print_fps = lambda: None
         SDL_SetWindowTitle(api.window, b"Escape Dimension - Python + pico2d")
@@ -1091,6 +1092,9 @@ class App:
             color=(146,211,228) if fragment.glass else (139,119,88)
             self.rect(fragment.x-3,fragment.y-3,fragment.x+3,fragment.y+3,color,True,int(255*clamp(fragment.life/.8,0,1)))
         for x,y,life,kind in g.effects:
+            if kind in ('portal_out','portal_in'):
+                self.draw_portal(x,y,1-life/PORTAL_LIFE,kind=='portal_in')
+                continue
             if kind=='kill':
                 progress=1-life/.5
                 scale=self.scene_scale
@@ -1140,9 +1144,95 @@ class App:
         self.line(mx,my-8,mx,my-3,CYAN);self.line(mx,my+3,mx,my+8,CYAN)
         p.draw_circle(mx,my,2,*CYAN,255,False)
 
+    def ellipse(self, cx, cy, rx, ry, color, alpha, phase=0., dashed=False, segments=32):
+        if rx<1 or ry<1 or alpha<=0:return
+        points=[(cx+math.cos(phase+i*2*math.pi/segments)*rx,cy+math.sin(phase+i*2*math.pi/segments)*ry)
+                for i in range(segments+1)]
+        for i,(a,b) in enumerate(zip(points,points[1:])):
+            if not dashed or i%2==0:self.line(*a,*b,color,int(clamp(alpha,0,255)))
+
+    def filled_ellipse(self, cx, cy, rx, ry, color, alpha, segments=28):
+        if rx<1 or ry<1 or alpha<=0:return
+        vertices=(SDL_Vertex*(segments+2))()
+        for i,vertex in enumerate(vertices):
+            if i==0:x,y,a=cx,cy,int(clamp(alpha*1.3,0,255))
+            else:
+                angle=(i-1)*2*math.pi/segments
+                x,y,a=cx+math.cos(angle)*rx,cy+math.sin(angle)*ry,int(clamp(alpha*.35,0,255))
+            vertex.position.x,vertex.position.y=x,HEIGHT-y
+            vertex.color.r,vertex.color.g,vertex.color.b=color;vertex.color.a=a
+        indices=[index for i in range(1,segments+1) for index in (0,i,i%segments+1)]
+        SDL_RenderGeometry(api.renderer,None,vertices,len(vertices),(ctypes.c_int*len(indices))(*indices),len(indices))
+
+    def thick_ellipse(self, cx, cy, rx, ry, color, alpha, width=3, **kw):
+        for k in range(width):
+            self.ellipse(cx,cy,rx+k-width/2,ry+k-width/2,color,alpha,**kw)
+
+    def draw_portal(self, x, y, t, arriving):
+        """A vertical rift: collapses with a fading ghost at departure, bursts open at arrival."""
+        scale=self.scene_scale
+        glow=(196,170,255)
+        if arriving:
+            opening=min(1,t/.25)
+            closing=max(0,(t-.55)/.45)
+            size=(1-(1-opening)**3)*(1-closing**2)
+            if t<.2:
+                flash=1-t/.2
+                for k in range(3):
+                    self.ellipse(x,y,(18+30*t)*scale*(1+k*.25),(40+60*t)*scale*(1+k*.2),(255,255,255),210*flash)
+                p.draw_circle(x,y,round((26+50*t)*scale),245,238,255,int(150*flash),True)
+            burst=t*95*scale
+            for k in range(12):
+                a=k*math.pi/6+.2
+                px,py=x+math.cos(a)*burst*1.1,y+math.sin(a)*burst*1.5
+                d=3.5*(1-t)+1
+                self.rect(px-d,py-d,px+d,py+d,PURPLE if k%2 else CYAN,True,int(230*(1-t)))
+        else:
+            size=(1-t)**1.6
+            frame,flip=patient_walk_frame(self.game.player.facing%8)
+            ghost=170*(1-t)
+            if ghost>4:
+                self.character_frame(frame,x+math.sin(t*40)*3*(1-t),y-12*scale,84*(1-.3*t),ghost,'patient',flip=flip)
+            for k in range(14):
+                a=k*2.4+t*9
+                r=(1-t)*(70+k*3)*scale
+                px,py=x+math.cos(a)*r*.6,y+math.sin(a)*r
+                d=3*(1-t)+1
+                self.rect(px-d,py-d,px+d,py+d,PURPLE if k%2 else CYAN,True,int(220*(1-t*.6)))
+        rx,ry=38*size*scale,74*size*scale
+        alpha=240*min(1,size*1.4)
+        spin=self.ui_time*7*(1 if arriving else -1)
+        self.filled_ellipse(x,y,rx,ry,(92,58,170),110*min(1,size*1.5))
+        self.thick_ellipse(x,y,rx*1.2,ry*1.12,PURPLE,alpha*.6,2,phase=spin,dashed=True)
+        self.thick_ellipse(x,y,rx,ry,PURPLE,alpha,4)
+        self.thick_ellipse(x,y,rx*.9,ry*.94,CYAN,alpha*.9,2,phase=-spin,dashed=True)
+        self.ellipse(x,y,rx*.68,ry*.78,glow,alpha*.8)
+
+    def draw_rift(self):
+        """For a moment both portals are joined by a crackling seam, and the screen flashes."""
+        if not self.rift:return
+        age=self.ui_time-self.rift[4]
+        if age>.4:
+            self.rift=None;return
+        k=age/.4
+        (ax,ay),(bx,by)=self.camera.to_screen(*self.rift[:2]),self.camera.to_screen(*self.rift[2:4])
+        dx,dy=bx-ax,by-ay;length=math.hypot(dx,dy) or 1
+        nx,ny=-dy/length,dx/length
+        points=[]
+        for i in range(17):
+            s=i/16;jitter=math.sin(i*2.7+self.ui_time*60)*18*(1-k)*math.sin(math.pi*s)
+            points.append((ax+dx*s+nx*jitter,ay+dy*s+ny*jitter))
+        for width,color,alpha in ((3,PURPLE,170),(1,(245,238,255),230)):
+            for a,b in zip(points,points[1:]):
+                for o in range(-width//2+1,width//2+1):
+                    self.line(a[0]+nx*o,a[1]+ny*o,b[0]+nx*o,b[1]+ny*o,color,int(alpha*(1-k)))
+        if age<.16:
+            self.rect(LEFT,BOTTOM,RIGHT,TOP,PURPLE,True,int(70*(1-age/.16)))
+
     def draw_feedback(self):
         """Screen-space juice: floating score, combo meter and the hurt vignette."""
         g=self.game
+        self.draw_rift()
         for x,y,text,life,kind in g.popups:
             color={'combo':(214,120,24),'silent':PURPLE,'fall':RED}.get(kind,INK)
             size=20 if kind=='combo' else 16
@@ -1368,7 +1458,7 @@ class App:
         p.close_canvas()
 
     FEEL={'kill':(.06,.3),'assassin':(.05,.1),'hurt':(.09,.55),'explosion':(0,.6),
-          'glass_break':(.05,.5),'fall':(.07,.5),'glass_hit':(0,.2),'laser_fire':(0,.15),'machinegun':(0,.05),'spring':(0,.12)}
+          'glass_break':(.05,.5),'rewind':(.05,.3),'fall':(.07,.5),'glass_hit':(0,.2),'laser_fire':(0,.15),'machinegun':(0,.05),'spring':(0,.12)}
 
     def juice(self,events,dt):
         for event in events:
@@ -1376,6 +1466,7 @@ class App:
             self.hitstop=min(.16,self.hitstop+stop)
             self.trauma=min(1.,self.trauma+shake)
             if event=='hurt':self.hurt_flash=.45
+            if event=='rewind' and self.game.last_rewind:self.rift=(*self.game.last_rewind,self.ui_time)
         self.trauma=max(0.,self.trauma-1.7*dt)
         self.hurt_flash=max(0.,self.hurt_flash-dt)
         power=self.trauma*self.trauma*16

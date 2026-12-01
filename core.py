@@ -50,6 +50,7 @@ SPRING_HEIGHT = 480.0
 SPRING_SPEED = (2*GRAVITY*SPRING_HEIGHT)**.5
 SPRING_HALF = 30.0
 SUPPLY_HALF = 31.0
+PORTAL_LIFE = .7
 COMBO_WINDOW = 2.5
 KILL_SCORE = 100
 ASSASSIN_BONUS = 150
@@ -298,6 +299,7 @@ class Game:
         self.combo_left = 0.0
         self.assassinations = 0
         self.popups = []
+        self.last_rewind = None
         self.death_cause = 'hits'
         self._nav_signature = None
         self._navigator = None
@@ -790,8 +792,12 @@ class Game:
         if not safe:
             self.message("사물이 겹친 위치입니다. 다른 잔상을 선택하세요")
             return False
+        start = (self.player.x, self.player.y+30)
         self.player.x, self.player.y, self.player.vy = x, y, 0.0
         self.player.fall = 0.0
+        # Presentation only: a closing portal where we left, an opening one where we land.
+        self.effects += [[*start, PORTAL_LIFE, 'portal_out'], [x, y+30, PORTAL_LIFE, 'portal_in']]
+        self.last_rewind = (*start, x, y+30)
         if self.held:
             ox,oy=turn_point(0,49,-self.view_turn)
             self.held.x, self.held.y = x+ox, y+oy
