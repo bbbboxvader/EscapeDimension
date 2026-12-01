@@ -50,6 +50,7 @@ SPRING_HEIGHT = 480.0
 SPRING_SPEED = (2*GRAVITY*SPRING_HEIGHT)**.5
 SPRING_HALF = 30.0
 SUPPLY_HALF = 31.0
+TOWER_DECK = 16.0
 PORTAL_LIFE = .7
 COMBO_WINDOW = 2.5
 KILL_SCORE = 100
@@ -264,6 +265,7 @@ class Game:
         self.obstacles = []
         self.seams = []
         self.phases = []
+        self.towers = []
         self.springs = []
         self.gravity_lock = None
         self.boss_shift_left = BOSS_SHIFT_COOLDOWN
@@ -492,6 +494,11 @@ class Game:
         self.crates = [Crate(float(x), float(y)) for x, y in self.room["crates"]]
         self.obstacles = [tuple(o) for o in self.room.get("obstacles", [])]
         self.reinforced = {tuple(o) for o in self.room.get('reinforced', [])}
+        # Watchtower: a reinforced lookout deck; its legs and ladder are scenery you can pass.
+        self.towers = [tuple(t) for t in self.room.get('towers', [])]
+        for x,top,half in self.towers:
+            deck=(x-half,top-TOWER_DECK,x+half,top)
+            self.obstacles.append(deck);self.reinforced.add(deck)
         self.supplies = [tuple(p) for p in self.room.get("supplies", [])]
         self.seams = [Seam(tuple(r)) for r in self.room.get("seams", [])]
         self.phases = [tuple(r) for r in self.room.get("phase", [])]

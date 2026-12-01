@@ -73,5 +73,34 @@ class SupplyBoxes(unittest.TestCase):
         self.assertEqual(g.supplies,[(400,g.bottom+SUPPLY_HALF)])
 
 
+class WatchtowersAndSpacing(unittest.TestCase):
+    def test_tower_deck_holds_a_guard_and_survives_blasts(self):
+        g=room(1)
+        x,top,half=g.towers[0]
+        deck=(x-half,top-16,x+half,top)
+        self.assertIn(deck,g.obstacles);self.assertIn(deck,g.reinforced)
+        guard=next(e for e in g.enemies if abs(e.x-x)<half)
+        self.assertAlmostEqual(guard.y-22,top)
+        g.explode(Grenade(x,top-8,0,0,source=guard))
+        self.assertIn(deck,g.obstacles)
+
+    def test_tower_legs_do_not_block_the_floor_in_2d(self):
+        g=room(1);x,top,half=g.towers[0]
+        g.enemies=[Actor(200,176,'sentry',timer=99)];g.grace=1000
+        g.player.x,g.player.y=x-200,176
+        for _ in range(120):g.tick(.02,(1,0))
+        self.assertGreater(g.player.x,x+half)
+
+    def test_regular_guards_are_spread_out_in_every_chapter(self):
+        from math import hypot
+        for index in range(len(Game().levels)):
+            g=room(index)
+            guards=[e for e in g.enemies if e.kind not in ('midboss','finalboss')]
+            with self.subTest(chapter=index+1):
+                for a,e in enumerate(guards):
+                    for o in guards[a+1:]:
+                        self.assertGreaterEqual(hypot(e.x-o.x,e.y-o.y),320,((e.x,e.y),(o.x,o.y)))
+
+
 if __name__=='__main__':
     unittest.main()

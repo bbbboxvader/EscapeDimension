@@ -113,18 +113,22 @@ class ChapterRoutes(unittest.TestCase):
 
     def test_chapter_9_patroller_walks_into_the_knife_line_and_is_rewound_through(self):
         g=self.chapter(8);g.grace=0;g.player.x,g.player.y=500,176
-        first,second=sorted((e for e in g.enemies if e.y<300 and e.kind=='sentry'),key=lambda e:e.x)[:2]
-        self.assertTrue(g.throw_knife((first.x,200)))
+        guard=min((e for e in g.enemies if e.y<300),key=lambda e:e.x)
+        # Throw low so the knife sticks in the floor short of the guard, on his patrol path.
+        self.assertTrue(g.throw_knife((1200,154)))
         for _ in range(100):g.tick(.01)
-        self.assertFalse(first.alive)
         knife=g.knives[0]
+        self.assertTrue(guard.alive);self.assertFalse(knife.direct)
+        self.assertLess(knife.x,guard.home_x-60)
         for _ in range(800):
             g.tick(.02)
-            if second.x<knife.x-30:break
-        self.assertLess(second.x,knife.x-30)
+            if guard.x<knife.x-30:break
+        self.assertLess(guard.x,knife.x-30)
+        self.assertFalse(guard.alerted)
         self.assertTrue(g.recall_knife())
         for _ in range(200):g.tick(.01)
-        self.assertFalse(second.alive);self.assertTrue(g.knife_owned)
+        self.assertFalse(guard.alive);self.assertTrue(g.knife_owned)
+        self.assertEqual(g.assassinations,1)
 
     def test_fence_rooms_force_a_switch_but_stay_finishable(self):
         for index in (6,7,8,9,10):

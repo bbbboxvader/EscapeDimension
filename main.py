@@ -865,6 +865,9 @@ class App:
             g.knife_action=replace(real.knife_action,direction=vector(*real.knife_action.direction))
         g.crates=[moving(c) for c in real.crates];g.knives=[replace(moving(k),path=[point(*q) for q in k.path]) for k in real.knives]
         g.obstacles=[box(r) for r in real.obstacles];g.reinforced={box(r) for r in real.reinforced}
+        floor=real.bounds[1]
+        g.towers=[(point(x,top-16),point(x,floor),point(x-half,top),point(x+half,top),half*scale)
+                  for x,top,half in real.towers]
         g.seams=[replace(s,box=box(s.box)) for s in real.seams]
         g.phases=[box(r) for r in real.phases];g.springs=[point(*v) for v in real.springs]
         if real.gravity_lock:
@@ -916,6 +919,37 @@ class App:
         self.line(*points[0],*points[-1],color,145)
         for a,b in zip(points[1:],points[2:]):
             self.line(*a,*b,color,95)
+
+    def draw_tower(self, deck, foot, rail_left, rail_right, half):
+        """Watchtower scenery: splayed legs, cross braces, a ladder and a deck railing."""
+        (dx,dy),(fx,fy)=deck,foot
+        ux,uy=fx-dx,fy-dy;length=math.hypot(ux,uy) or 1
+        nx,ny=-uy/length,ux/length
+        steel,shade=(92,104,118),(140,150,160)
+        legs=[]
+        for side in (-1,1):
+            top=(dx+nx*side*half*.55,dy+ny*side*half*.55)
+            bottom=(fx+nx*side*half*.8,fy+ny*side*half*.8)
+            legs.append((top,bottom))
+            for o in (0,1):self.line(top[0]+o,top[1],bottom[0]+o,bottom[1],steel,220)
+        (a,b),(c,d)=legs
+        steps=max(2,int(length/70))
+        for i in range(steps):
+            s1,s2=i/steps,(i+1)/steps
+            p1=(a[0]+(b[0]-a[0])*s1,a[1]+(b[1]-a[1])*s1);q1=(c[0]+(d[0]-c[0])*s1,c[1]+(d[1]-c[1])*s1)
+            p2=(a[0]+(b[0]-a[0])*s2,a[1]+(b[1]-a[1])*s2);q2=(c[0]+(d[0]-c[0])*s2,c[1]+(d[1]-c[1])*s2)
+            self.line(*p1,*q2,shade,150);self.line(*q1,*p2,shade,150)
+        for i in range(int(length/16)):
+            s=i*16/length
+            x,y=dx+ux*s,dy+uy*s
+            self.line(x-nx*7,y-ny*7,x+nx*7,y+ny*7,(170,176,184),170)
+        (lx,ly),(rx,ry)=rail_left,rail_right
+        ox,oy=-ux/length*18,-uy/length*18
+        for k in (0,1):self.line(lx+ox*(1-k*.5),ly+oy*(1-k*.5),rx+ox*(1-k*.5),ry+oy*(1-k*.5),steel,200)
+        for i in range(5):
+            s=i/4;x,y=lx+(rx-lx)*s,ly+(ry-ly)*s
+            self.line(x,y,x+ox,y+oy,steel,200)
+        self.text('감시탑',(lx+rx)/2-20+ox*1.6,(ly+ry)/2+oy*1.6,14,(110,120,132))
 
     def draw_dimension_objects(self):
         g=self.game
@@ -995,6 +1029,7 @@ class App:
         self.draw_dimension_objects()
         for points,alert in self.vision_outlines:
             self.draw_vision(points,alert)
+        for tower in g.towers:self.draw_tower(*tower)
         for rect in g.obstacles:
             self.draw_wall(rect,(151,176,211) if rect in g.reinforced else (255,255,255))
         for pickup in g.supplies:
