@@ -1,5 +1,11 @@
 # 이미지와 소리 출처
 
+## 격리시설 벽·레이저·폭탄과 시작 컷신
+
+내장 ImageGen으로 콘크리트 보안 벽, 레이저 빔, 폭탄 및 폭발 이미지를 제작했습니다. [에셋](assets/hazards) · [생성 프롬프트](assets/facility-hazards.prompt.txt)
+
+새 게임 컷신은 관찰실 각성 컷신 v3를 재생합니다. 기존 컷 영상과 효과음을 [프레임 묶음과 오디오](assets/intro)로 변환했습니다. 원본 MP4가 있으면 `python tools/pack_intro.py <영상 경로> --ffmpeg <FFmpeg 경로>`로 묶음을 다시 만들 수 있습니다.
+
 ## 만화풍 주인공
 
 내장 ImageGen으로 `patient_cartoon.png`를 제작했습니다. 위 두 행은 이동, 아래 두 행은 휘두르기와 투척입니다. 가로 자세는 조준 방향에 맞춰 반전하며, 투척 장면의 날아가는 칼과 휘두르기 궤적은 SDL로 그립니다. 게임용으로 투명 여백과 발 기준선을 정리했습니다. [생성 프롬프트](assets/patient-cartoon.prompt.txt)

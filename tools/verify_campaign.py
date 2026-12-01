@@ -5,6 +5,7 @@ root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root))
 from main import App
 from core import Actor,Grenade,BOSS_KINDS
+from checkpoint import Checkpoint
 import pico2d as p
 from sdl2 import SDL_Event,SDL_PushEvent
 
@@ -31,8 +32,11 @@ def chapter(index):
     app.game.grace=100;app.game.hint_left=0
 
 try:
-    key(p.SDLK_LEFT);key(p.SDLK_RETURN)
-    check('title_selects_chapter_12',app.game.room_index==11 and app.game.state=='playing')
+    chapter(11)
+    app.saved_game=Checkpoint.capture(app.game)
+    app.game.state='title'
+    key(p.SDLK_RETURN);key(p.SDLK_DOWN);key(p.SDLK_RETURN)
+    check('continue_restores_chapter_12',app.game.room_index==11 and app.game.state=='playing')
     for i in range(12):
         chapter(i);g=app.game
         g.player.x=min(g.right-250,1500);g.player.y=480
