@@ -72,7 +72,7 @@ try:
     chapter(0);g=app.game;g.crates=[];g.obstacles=[];g.supplies=[]
     g.player=Actor(2000,300);g.enemies=[Actor(2240,300,'sentry',timer=100)]
     app.draw()
-    check('camera_scrolls_past_original_room',app.camera.x>1100)
+    check('camera_scrolls_past_original_room',app.camera.x>=1100)
     target=app.camera.to_screen(2240,324)
     click(*target,button=3)
     aim=app.world_mouse

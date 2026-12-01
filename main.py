@@ -41,7 +41,7 @@ from core import (Game, WIDTH, HEIGHT, LEFT, RIGHT, BOTTOM, TOP, clamp,
 from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
                      deform_upper_point, deform_patient_look,
                      patient_knife_frame, patient_walk_frame)
-from camera import Camera
+from camera import Camera, VIEW_LEFT, VIEW_BOTTOM, VIEW_RIGHT, VIEW_TOP
 from checkpoint import Checkpoint, CheckpointStore
 from intro import IntroPlayer
 from space import turn_point
@@ -55,6 +55,7 @@ RED = (216, 81, 72)
 PURPLE = (121, 90, 185)
 PAPER = (250, 248, 241)
 MENU_CENTERS = (229, 154)
+TIMELINE = (440, 840, 740)
 PAUSE_BUTTONS = ((300, 276, 620, 340), (660, 276, 980, 340))
 MENU_LEFT, MENU_RIGHT, MENU_HALF_HEIGHT = 106, 541, 31
 
@@ -133,13 +134,13 @@ class App:
                 self.sounds['recall']=self.sounds['throw']
                 self.sounds['spring']=self.sounds['throw']
         rng = random.Random(3)
-        self.grain = [(rng.randrange(65,1210),rng.randrange(143,679),rng.choice((230,235,240))) for _ in range(300)]
+        self.grain = [(rng.randrange(0,WIDTH),rng.randrange(0,HEIGHT),rng.choice((230,235,240))) for _ in range(420)]
         def points(pairs):
             array=(SDL_Point*len(pairs))()
             for item,(x,y) in zip(array,pairs):item.x,item.y=int(x),int(HEIGHT-1-y)
             return array,len(pairs)
         self.grain_points={v:points([q for x,y,w in self.grain if w==v for q in ((x,y),(x+1,y))]) for v in (230,235,240)}
-        self.grid_points=points([q for y in range(190,650,40) for x in range(105,1195,40) for q in ((x,y),(x+1,y))])
+        self.grid_points=points([q for y in range(20,HEIGHT,40) for x in range(20,WIDTH,40) for q in ((x,y),(x+1,y))])
         if args.smoke and args.smoke_scene not in ('title','directions','motions'):
             self.game.start()
             self.game.room_index = self.selected_chapter if getattr(args,'chapter',None) else args.smoke_room-1
@@ -509,8 +510,6 @@ class App:
               actor.x,actor.y-22+.44*size-progress*24+bob,size,size)
         SDL_SetTextureAlphaMod(self.special_enemies.texture,255)
         if actor.alive:
-            label=('유탄병','중간보스','최종보스')[group]
-            self.text(label,actor.x-23,actor.y+size*.78,14,(155,103,30) if group<2 else PURPLE)
             if group and actor.phase>1:
                 p.draw_circle(actor.x,actor.y+20,45+group*7,*PURPLE,100,False)
 
@@ -526,8 +525,6 @@ class App:
         else:
             progress=clamp(actor.death_elapsed/DEATH_DURATION,0,1) if not actor.alive else 0
             self.character_frame(frame,actor.x,y-progress*23,125,alpha,'elite',progress*math.pi/2)
-        if actor.alive:
-            self.text('엘리트 기관총 사수',actor.x-49,actor.y+110,14,(149,106,43))
 
     def events(self):
         for event in p.get_events():
@@ -627,11 +624,11 @@ class App:
                     self.game.throw_knife(self.world_mouse)
                 elif event.button!=1:
                     continue
-                elif self.game.mode==4 and self.mouse[1]<135:
+                elif self.game.mode==4 and abs(self.mouse[1]-TIMELINE[2])<18 and TIMELINE[0]-14<self.mouse[0]<TIMELINE[1]+14:
                     points=self.game.rewind_points()
                     if points:
-                        index=round((self.mouse[0]-334)/790*(len(points)-1))
-                        self.game.select_rewind(index=index)
+                        index=round((self.mouse[0]-TIMELINE[0])/(TIMELINE[1]-TIMELINE[0])*(len(points)-1))
+                        self.game.select_rewind(index=int(clamp(index,0,len(points)-1)))
                 else:
                     points=self.game.rewind_points() if self.game.mode==4 else []
                     wx,wy=self.world_mouse
@@ -666,7 +663,7 @@ class App:
 
     def draw_wall(self, box, tint=(255,255,255)):
         l,b,r,t=box
-        if r<=LEFT or l>=RIGHT or t<=BOTTOM or b>=TOP:
+        if r<=VIEW_LEFT or l>=VIEW_RIGHT or t<=VIEW_BOTTOM or b>=VIEW_TOP:
             return
         width,height=r-l,t-b
         horizontal=width>=height
@@ -684,28 +681,16 @@ class App:
 
     def background(self):
         SDL_SetRenderDrawColor(api.renderer,*PAPER,255);SDL_RenderClear(api.renderer)
-        # A memo outline, not a perspective floor or wall.
-        self.rect(64,142,1216,678,(222,218,207),True)
-        self.rect(61,146,1213,682,(255,254,249),True)
         if self.game.state!='title':
             index=self.game.room_index
             theme=1 if index in (0,1,5) else 2 if index<8 else 3
-            self.map_art(theme,640,410,1128,512,104)
-            self.rect(LEFT,548,RIGHT,TOP,(252,252,246),True,156)
+            self.map_art(theme,WIDTH/2,HEIGHT/2,WIDTH,HEIGHT,104)
         for v,(array,count) in self.grain_points.items():
             SDL_SetRenderDrawColor(api.renderer,v,v-1,v-4,120);SDL_RenderDrawPoints(api.renderer,array,count)
-        self.rect(LEFT,BOTTOM,RIGHT,TOP,(178,177,167))
         SDL_SetRenderDrawColor(api.renderer,209,211,204,100);SDL_RenderDrawPoints(api.renderer,*self.grid_points)
-        for y in (240,400,560):
-            p.draw_circle(69,y,3,207,205,194,200,True)
-        self.line(94,157,94,659,(213,173,160),110)
-        self.line(1177,678,1213,646,(218,214,200))
-        self.line(1177,678,1177,646,(218,214,200))
-        self.line(1177,646,1213,646,(218,214,200))
-        self.text("ESCAPE DIMENSION",76,746,32)
-        self.text('격리시설 탈출 기록',78,714,14,MUTED)
 
     def map_details(self):
+        """Zones keep their faint tint; their names and notes live in F1 help, not on screen."""
         g=self.game
         accent={'cyan':CYAN,'gold':(159,126,55),'purple':PURPLE}.get(g.room.get('accent'),CYAN)
         for x1,y1,x2,y2,label in g.room.get('zones',[]):
@@ -713,99 +698,68 @@ class App:
             for x,y,sx,sy in ((x1,y1,1,1),(x2,y1,-1,1),(x1,y2,1,-1),(x2,y2,-1,-1)):
                 self.line(x,y,x+sx*15,y,accent,80)
                 self.line(x,y,x,y+sy*15,accent,80)
-            if not g.command_window:self.text(label,x1+12,y2-20,14,(157,165,161))
-        for x,y,label in g.room.get('marks',[]):
-            self.text(label,x,y,14,(162,166,157))
-        self.text(g.room.get('tag','FIELD NOTE'),92,573,14,accent)
-        self.line(92,554,300,554,accent,80)
         if g.command_window:return
-        self.text('IN',g.left+19,g.bottom+101,14,CYAN)
         self.arrow(g.left+25,g.bottom+74,1,0,CYAN,22,110)
         self.rect(g.right-25,g.bottom+1,g.right-1,g.bottom+90,(214,215,204),True,110)
         self.rect(g.right-25,g.bottom+1,g.right-1,g.bottom+90,(156,162,151))
         self.line(g.right-22,g.bottom+85,g.right-4,g.bottom+85,accent,150)
-        self.text('EXIT',g.right-39,g.bottom+107,14,accent)
-        if g.mode==2:
-            self.arrow(LEFT+35,455,0,-1,accent,30,130)
-            self.text('G',LEFT+30,476,14,accent)
+
+    def polygon(self, points, color, alpha):
+        vertices=(SDL_Vertex*len(points))()
+        for vertex,(x,y) in zip(vertices,points):
+            vertex.position.x,vertex.position.y=x,HEIGHT-y
+            vertex.color.r,vertex.color.g,vertex.color.b=color;vertex.color.a=alpha
+        indices=[index for i in range(1,len(points)-1) for index in (0,i,i+1)]
+        SDL_RenderGeometry(api.renderer,None,vertices,len(vertices),(ctypes.c_int*len(indices))(*indices),len(indices))
+
+    def heart(self, x, y, color, alpha=255):
+        p.draw_circle(x-5,y+3,6,*color,alpha,True);p.draw_circle(x+5,y+3,6,*color,alpha,True)
+        self.polygon([(x-11,y+2),(x+11,y+2),(x,y-11)],color,alpha)
 
     def hud(self):
+        """Only what a run needs at a glance: health, dimension, age, grenades and the map."""
         g=self.game
-        boss=next((e for e in g.enemies if e.alive and e.kind in BOSS_KINDS),None)
-        mode_colors={2:CYAN,3:(167,126,24),4:PURPLE}
-        self.rect(520,715,623,775,mode_colors[g.mode],True,30)
-        self.text(f"{g.mode}D",538,747,42,mode_colors[g.mode])
-        label={2:"좌우 이동 + 중력",3:"8방향 자유 이동",4:"정지 + 과거 위치"}[g.mode]
-        self.text(label,636,751,20,mode_colors[g.mode])
-        self.text(f'SCORE {g.score:,}',636,716,18,INK)
-        self.text(f"AGE {g.age:02d} / 40",970,754,26,RED if g.age>=35 else INK)
-        self.text(f"CHAPTER {g.room_index+1:02d} / {len(g.levels):02d}",970,715,18,MUTED)
-        self.text("체력",79,111,16,INK)
+        mode_colors={2:CYAN,3:(214,166,52),4:(176,146,236)}
+        color=mode_colors[g.mode]
+        self.rect(14,722,318,786,(12,20,31),True,165)
+        self.rect(14,722,318,786,(120,140,160),False,120)
         for i in range(g.player.max_hp):
-            x=79+34*i
-            self.rect(x,80,x+26,99,RED if i<g.player.hp else (217,212,204),True)
-        knife_label='칼 되감는 중' if any(k.returning for k in g.knives) else 'R 칼 되감기'
-        if g.knife_action and g.knife_action.kind=='throw' and g.knife_owned:
-            knife_label='칼 투척 중'
-        elif g.knife_owned:
-            knife_label=f'칼 준비 {g.knife_throw_left:.1f}초' if g.knife_throw_left else '칼 소지'
-        self.text(knife_label,79,59,16,CYAN)
-        self.text(f'G 수류탄 {g.grenade_stock}',79,35,16,MUTED)
-        ready=1-g.roll_cooldown/ROLL_COOLDOWN
-        self.text('Shift 구르기',185,111,14,INK)
-        self.rect(185,86,266,94,(218,218,214),True)
-        self.rect(185,86,185+81*ready,94,CYAN if g.roll_cooldown==0 else MUTED,True)
-        self.text(f"{g.room['name']}   ·   남은 적 {sum(e.alive for e in g.enemies)}",92,638,20,MUTED)
+            self.heart(36+i*30,756,RED if i<g.player.hp else (90,96,104))
+        self.rect(126,732,180,778,color,True,190);self.rect(126,732,180,778,(255,255,255),False,150)
+        self.text(f"{g.mode}D",134,755,26,(255,255,255))
+        self.text(f"{g.age}세",194,756,23,(255,120,110) if g.age>=35 else (236,240,244))
+        p.draw_circle(262,756,8,40,46,40,255,True);p.draw_circle(262,756,5,230,154,45,255,True)
+        self.line(262,764,266,770,(200,200,190),255)
+        self.text(f"×{g.grenade_stock}",274,756,20,(236,240,244))
         if g.mode==4:
-            self.text(f"{g.time_left:04.1f}s",983,638,23,PURPLE)
-            self.text("WORLD PAUSED" if g.time_frozen else "WORLD MOVING",880,610,14,PURPLE)
-            self.rect(880,596,1158,600,(224,216,237),True)
-            self.rect(880,596,880+278*max(0,g.time_left)/10,600,PURPLE,True)
-        self.text('좌클릭 휘두르기   우클릭 투척   R 칼 되감기   E 집기   G 수류탄   2/3/4·휠 차원   F1 도움말',286,30,14,MUTED)
-        self.text(('각성 ON' if g.awakened else '6챕터 클리어 시 각성')+f' / 회전 {g.view_turn*90}°',92,530,14,PURPLE if g.awakened else MUTED)
-        if g.hint_left>0 and boss and ('각성' in g.hint or '칼' in g.hint):self.text(g.hint,92,604,14,CYAN)
-        if g.mode==2:
-            self.text("A / D 좌우 이동   ·   SPACE 점프",293,101,20,CYAN)
-            self.text('500px 이상 떨어지면 피해 (점프대 착지는 안전) / 칼 80px 낙하: 즉사',293,72,16,MUTED)
-        elif g.mode==3:
-            self.text("W / A / S / D 자유 이동",293,101,20,(152,115,27))
-            self.text("C 칼 배치 → 2D에서 낙하 / 검은 선은 낭떠러지",293,72,16,MUTED)
-        else:self.timeline()
+            self.rect(14,712,318,716,(60,52,80),True,200)
+            self.rect(14,712,14+304*max(0,g.time_left)/10,716,color,True,255)
+            self.timeline()
         boss=next((e for e in g.enemies if e.alive and e.kind in BOSS_KINDS),None)
         if boss:
-            label='관제창 내구도' if g.command_window else g.room.get('boss_name','보스')
-            self.text(f"{label}  /  {boss.phase}단계",450,686,18,PURPLE)
-            self.rect(450,675,890,680,(221,212,230),True)
-            self.rect(450,675,450+440*boss.hp/boss.max_hp,680,PURPLE,True)
-            self.text(f'{boss.hp} / {boss.max_hp}',900,682,16,PURPLE)
-            if boss.kind=='midboss':
-                if g.boss_shift:
-                    action,value=g.boss_shift
-                    warning=f'{value}D 전환' if action=='mode' else ('오른쪽 회전' if value>0 else '왼쪽 회전')
-                    self.text(f'{warning} 예고  {g.shift_warning:.1f}초',95,610,18,PURPLE)
-                else:
-                    self.text(f'공간 조작 대기 {g.boss_shift_left:.1f}초',95,610,14,PURPLE)
-        if g.hint_left>0 and not boss:
-            self.text(g.hint,95,609,16,PURPLE if g.mode==4 else CYAN)
-        if g.command_window and g.mode!=4:
-            self.rect(285,56,969,121,PAPER,True)
-            self.text('A/D·Space / 3 자유 이동 / F 관제창 공격' if g.mode==2 else 'WASD 회피 / F 관제창에 칼 투척 / E 회수',293,101,20,CYAN)
-            self.text('4 → Z/X 회전 → 2 낙하 / 회전 폭탄은 창문에 6피해',293,72,16,MUTED)
+            x1,x2,y=WIDTH/2-220,WIDTH/2+220,HEIGHT-24
+            self.rect(x1-2,y-6,x2+2,y+6,(12,20,31),True,170)
+            self.rect(x1,y-4,x1+(x2-x1)*boss.hp/boss.max_hp,y+4,PURPLE,True)
+            if boss.kind=='midboss' and g.boss_shift:
+                action,value=g.boss_shift
+                warning=f'{value}D' if action=='mode' else ('⟳' if value>0 else '⟲')
+                self.text(f'{warning}  {g.shift_warning:.1f}',WIDTH/2-30,y-26,20,PURPLE)
         if g.mode!=4:self.minimap()
 
     def minimap(self):
         g=self.game
-        left,bottom,width,height=1014,44,190,77
+        width,height=230,92
+        left,bottom=WIDTH-14-width,HEIGHT-14-height
         ml,mb,mr,mt=g.room['arena'] if g.command_window else g.bounds
         sx=width/(mr-ml);sy=height/(mt-mb)
         def point(x,y):return left+(x-ml)*sx,bottom+(y-mb)*sy
-        self.rect(left,bottom,left+width,bottom+height,(225,224,214),True)
+        self.rect(left-4,bottom-4,left+width+4,bottom+height+4,(12,20,31),True,165)
         for r in g.obstacles:
             a,b=point(r[0],r[1]);c,d=point(r[2],r[3])
-            self.rect(a,b,max(a+1,c),max(b+1,d),(145,132,107),True)
+            self.rect(a,b,max(a+1,c),max(b+1,d),(168,158,136),True)
         for seam in g.seams:
             if g.mode!=2 or not seam.broken:
-                self.rect(*point(*seam.box[:2]),*point(*seam.box[2:]),INK,True)
+                self.rect(*point(*seam.box[:2]),*point(*seam.box[2:]),(2,4,8),True)
         if g.gravity_lock and not g.gravity_lock.opened:
             gate=g.gravity_lock.gate
             self.rect(*point(*gate[:2]),*point(*gate[2:]),PURPLE,True)
@@ -824,26 +778,23 @@ class App:
                 a,b=point(laser.x1,laser.y1);c,d=point(laser.x2,laser.y2)
                 self.line(a,b,c,d,RED,230 if laser.active else 90)
         x,y=point(g.player.x,g.player.y);p.draw_circle(x,y,3,*CYAN,255,True)
-        corners=[self.camera.to_world(x,y) for x,y in ((LEFT,BOTTOM),(LEFT,TOP),(RIGHT,BOTTOM),(RIGHT,TOP))]
+        corners=[self.camera.to_world(x,y) for x,y in ((VIEW_LEFT,VIEW_BOTTOM),(VIEW_LEFT,VIEW_TOP),(VIEW_RIGHT,VIEW_BOTTOM),(VIEW_RIGHT,VIEW_TOP))]
         a,b=point(clamp(min(p[0] for p in corners),ml,mr),clamp(min(p[1] for p in corners),mb,mt))
         c,d=point(clamp(max(p[0] for p in corners),ml,mr),clamp(max(p[1] for p in corners),mb,mt))
         self.rect(a,b,c,d,CYAN,False,180)
-        self.text('LASER CHAMBER' if g.command_window else 'MAP / 검은 선: 차원 경계',1014,130,14,MUTED)
 
     def timeline(self):
+        """4D: past positions as dots on a strip at the bottom centre; no text."""
         g=self.game;points=g.rewind_points()
-        self.text("과거 위치",250,110,18,PURPLE)
-        self.line(334,95,1124,95,(197,184,216))
-        if not points:
-            self.text("움직임 기록이 필요합니다. 이동 후 4D를 사용하세요",346,108,16,MUTED)
-            return
+        x1,x2,y=TIMELINE[0],TIMELINE[1],TIMELINE[2]
+        self.rect(x1-14,y-14,x2+14,y+14,(12,20,31),True,150)
+        self.line(x1,y,x2,y,(150,130,200),200)
+        if not points:return
         g.selected=int(clamp(g.selected,0,len(points)-1))
-        for i,(ago,x,y,safe) in enumerate(points):
-            tx=334+(i/(len(points)-1) if len(points)>1 else 0)*790
+        for i,(ago,x,_y,safe) in enumerate(points):
+            tx=x1+(i/(len(points)-1) if len(points)>1 else 0)*(x2-x1)
             color=PURPLE if safe else RED
-            p.draw_circle(tx,95,7 if i==g.selected else 4,*color,255,i==g.selected)
-        ago,x,y,safe=points[g.selected]
-        self.text(f"{ago:g}초 전 / {g.precision:g}초 간격  ·  휠·←→·클릭 선택 / Space 이동",334,65,16,PURPLE if safe else RED)
+            p.draw_circle(tx,y,7 if i==g.selected else 4,*color,255,i==g.selected)
 
     def world(self):
         """Project an isolated render copy through the same camera used by aiming."""
@@ -895,7 +846,7 @@ class App:
         if 'arena' in room:room['arena']=box(room['arena'])
         g.levels=list(real.levels);g.levels[g.room_index]=room
         self.game=g;self.scene_scale=scale
-        clip=SDL_Rect(int(LEFT),int(HEIGHT-TOP),int(RIGHT-LEFT),int(TOP-BOTTOM))
+        clip=SDL_Rect(int(VIEW_LEFT),int(HEIGHT-VIEW_TOP),int(VIEW_RIGHT-VIEW_LEFT),int(VIEW_TOP-VIEW_BOTTOM))
         SDL_RenderSetClipRect(api.renderer,ctypes.byref(clip))
         try:
             self.draw_world()
@@ -949,7 +900,6 @@ class App:
         for i in range(5):
             s=i/4;x,y=lx+(rx-lx)*s,ly+(ry-ly)*s
             self.line(x,y,x+ox,y+oy,steel,200)
-        self.text('감시탑',(lx+rx)/2-20+ox*1.6,(ly+ry)/2+oy*1.6,14,(110,120,132))
 
     def draw_dimension_objects(self):
         g=self.game
@@ -966,7 +916,6 @@ class App:
             else:
                 for y in range(int(b),int(t),22):
                     self.line(l,y,l,min(t,y+11),CYAN,110);self.line(r,y,r,min(t,y+11),CYAN,110)
-            self.text('위상 펜스' if solid else '2D 통과',l-18,min(t-10,b+110*self.scene_scale),14,CYAN)
         for x,y in g.springs:
             active=g.mode==2
             color=(214,120,24) if active else MUTED
@@ -980,7 +929,6 @@ class App:
                 self.line(x-w*.6,y1,x+w*.6,y2,color,230)
             self.rect(x-w,top,x+w,top+5*scale,color,True)
             if active:self.arrow(x,top+14*scale,0,1,color,26,170)
-            self.text('2D 점프대' if active else '점프대(2D)',x-30,top+(52 if active else 22)*scale,14,color)
         for seam in g.seams:
             l,b,r,t=seam.box
             if seam.broken and g.mode==2:
@@ -992,7 +940,6 @@ class App:
                 for y in range(int(b)+18,int(t)-8,46):
                     self.line(l+6,y,l+(r-l)*.45,y+12,(70,76,88),200)
                     self.line(l+(r-l)*.45,y+12,r-8,y+4,(70,76,88),200)
-            self.text('파괴 가능' if g.mode==2 else '낭떠러지',l+10,t+18,14,INK)
         if g.gravity_lock:
             lock=g.gravity_lock
             l,b,r,t=lock.gate
@@ -1006,9 +953,6 @@ class App:
             x,y=lock.weight
             self.rect(x-16,y-19,x+16,y+19,(200,156,54),True)
             self.rect(x-16,y-19,x+16,y+19,INK)
-            self.text('중력 추',x-68,y+4,14,INK)
-            if lock.travel>0 and g.mode!=2:
-                self.text('회수 중',x-68,y-13,14,PURPLE)
 
     def draw_world(self):
         g=self.game
@@ -1035,14 +979,14 @@ class App:
         for pickup in g.supplies:
             self.sprite(5,*pickup,64)
             if math.hypot(pickup[0]-g.player.x,pickup[1]-g.player.y)<100*self.scene_scale:
-                self.text('E 수류탄 보급',pickup[0]-27,pickup[1]+31,14,CYAN)
+                self.text('E',pickup[0]-5,pickup[1]+31,16,CYAN)
         for crate in g.crates:
             if g.mode!=2:self.line(crate.x-18,crate.y-24,crate.x+18,crate.y-24,(181,177,154),90)
             self.sprite(4,crate.x,crate.y+3*self.scene_scale,79)
             if crate.fall_distance>=80:self.arrow(crate.x,crate.y-30,0,-1,CYAN,17,170)
             if crate.held:self.text("Q",crate.x-6,crate.y+43,16,CYAN)
             elif math.hypot(crate.x-g.player.x,crate.y-g.player.y)<104:
-                self.text("E 집기",crate.x-24,crate.y+43,14,CYAN)
+                self.text("E",crate.x-5,crate.y+43,16,CYAN)
         for knife in g.knives:
             if knife.returning and knife.path:
                 trail=[(knife.x,knife.y)]+knife.path[::-1]
@@ -1069,7 +1013,7 @@ class App:
             self.line(knife.x-dx*length*.5-dy*3,knife.y-dy*length*.5+dx*3,knife.x+dx*length,knife.y+dy*length,(204,220,225))
             self.line(knife.x-dx*length,knife.y-dy*length,knife.x-dx*length*.45,knife.y-dy*length*.45,(106,72,43))
             if not knife.returning and math.hypot(knife.x-g.player.x,knife.y-g.player.y)<104*self.scene_scale:
-                self.text('E 칼 회수',knife.x-25,knife.y+25,14,CYAN)
+                self.text('E',knife.x-5,knife.y+25,16,CYAN)
         for e in g.enemies:
             if e.kind=='finalboss' and g.command_window:continue
             if e.alive and e.winding and not g.clear:
@@ -1092,7 +1036,6 @@ class App:
             self.actor(e,target)
             if e.alive and e.reload_left:
                 y=e.y+(e.head_height+22)*self.scene_scale
-                self.text('장전 중',e.x-22,y+8,14,RED)
                 self.rect(e.x-21,y-5,e.x+21,y-2,(224,214,199),True)
                 self.rect(e.x-21,y-5,e.x-21+42*(1-e.reload_left/ENEMY_RELOAD_TIME),y-2,RED,True)
         if g.command_window:self.draw_command_window()
@@ -1120,7 +1063,6 @@ class App:
             p.draw_circle(grenade.x,grenade.y+lift,round(size*.57),*bomb_color,150,False)
             self.hazard_sprite('bomb',grenade.x,grenade.y+lift,size,size,
                                angle=(grenade.age*6 if grenade.vx>=0 else -grenade.age*6))
-            self.text(('반사 ' if grenade.redirected else '')+f'{max(0,grenade.fuse):.1f}',grenade.x+10,grenade.y+lift+8,14,bomb_color)
         for blast in g.blasts:
             progress=1-blast.life/.55
             radius=round(blast.radius*(.35+.65*progress))
@@ -1174,8 +1116,7 @@ class App:
         # Exit is only emphasized after combat, keeping the page nearly blank.
         if g.clear:
             self.rect(g.right-31,g.bottom+7,g.right-7,g.bottom+82,CYAN)
-            self.text("NEXT",g.right-57,g.bottom+97,16,CYAN)
-            self.text('관제창 파괴 / Enter 탈출' if g.command_window else 'CHAPTER CLEAR / Enter 다음 챕터',370,510 if g.command_window else 574,26,CYAN)
+            self.text('CLEAR  ·  Enter',WIDTH/2-88,HEIGHT-40,26,CYAN)
         else:
             self.line(g.right-5,g.bottom+6,g.right-5,g.bottom+70,(186,184,174))
         mx,my=self.mouse
@@ -1266,33 +1207,28 @@ class App:
                 for o in range(-width//2+1,width//2+1):
                     self.line(a[0]+nx*o,a[1]+ny*o,b[0]+nx*o,b[1]+ny*o,color,int(alpha*(1-k)))
         if age<.16:
-            self.rect(LEFT,BOTTOM,RIGHT,TOP,PURPLE,True,int(70*(1-age/.16)))
+            self.rect(VIEW_LEFT,VIEW_BOTTOM,VIEW_RIGHT,VIEW_TOP,PURPLE,True,int(70*(1-age/.16)))
 
     def draw_feedback(self):
         """Screen-space juice: floating score, combo meter and the hurt vignette."""
         g=self.game
         self.draw_rift()
         for x,y,text,life,kind in g.popups:
+            if kind not in ('silent','fall'):continue
             color={'combo':(214,120,24),'silent':PURPLE,'fall':RED}.get(kind,INK)
             size=20 if kind=='combo' else 16
             rise=(1-min(1,life))*8
             self.text(text,x-len(text)*size*.22,y+rise,size,color)
-        if g.combo>=2:
-            ratio=g.combo_left/COMBO_WINDOW
-            wobble=math.sin(self.ui_time*18)*2*ratio
-            self.text(f'{g.combo} COMBO',1004+wobble,594,32,(214,120,24))
-            self.rect(1006,568,1190,574,(236,226,206),True)
-            self.rect(1006,568,1006+184*ratio,574,(214,120,24),True)
         if self.hurt_flash>0:
             alpha=int(120*self.hurt_flash/.45)
             for i in range(6):
                 inset,band=i*10,10
                 a=max(0,alpha-i*24)
-                self.rect(LEFT+inset,BOTTOM+inset,RIGHT-inset,BOTTOM+inset+band,RED,True,a)
-                self.rect(LEFT+inset,TOP-inset-band,RIGHT-inset,TOP-inset,RED,True,a)
-                self.rect(LEFT+inset,BOTTOM+inset+band,LEFT+inset+band,TOP-inset-band,RED,True,a)
-                self.rect(RIGHT-inset-band,BOTTOM+inset+band,RIGHT-inset,TOP-inset-band,RED,True,a)
-            self.rect(LEFT,BOTTOM,RIGHT,TOP,RED,True,alpha//7)
+                self.rect(VIEW_LEFT+inset,VIEW_BOTTOM+inset,VIEW_RIGHT-inset,VIEW_BOTTOM+inset+band,RED,True,a)
+                self.rect(VIEW_LEFT+inset,VIEW_TOP-inset-band,VIEW_RIGHT-inset,VIEW_TOP-inset,RED,True,a)
+                self.rect(VIEW_LEFT+inset,VIEW_BOTTOM+inset+band,VIEW_LEFT+inset+band,VIEW_TOP-inset-band,RED,True,a)
+                self.rect(VIEW_RIGHT-inset-band,VIEW_BOTTOM+inset+band,VIEW_RIGHT-inset,VIEW_TOP-inset-band,RED,True,a)
+            self.rect(VIEW_LEFT,VIEW_BOTTOM,VIEW_RIGHT,VIEW_TOP,RED,True,alpha//7)
 
     def draw_command_window(self):
         window=self.game.command_window
@@ -1632,20 +1568,23 @@ class App:
         check('age_40_game_over',self.game.state=='over')
         press(p.SDLK_RETURN);check('enter_full_restart',self.game.age==20 and self.game.room_index==0)
         # Follow real SDL mouse-motion events all the way through the renderer.
-        self.game.player.x,self.game.player.y=620,340
+        self.game.player.x,self.game.player.y=620,600
         for mode in (2,3,4):
             press(p.SDLK_0+mode)
             horizontal=0
             for index in range(8):
+                # Aim around the player's actual on-screen position (the camera scrolls).
+                self.follow_camera()
+                cx,cy=self.camera.to_screen(self.game.player.x,self.game.player.y+24)
                 angle=index*math.pi/4
-                x=round(620+math.cos(angle)*220)
-                y=round(364+math.sin(angle)*220)
+                x=round(cx+math.cos(angle)*220)
+                y=round(cy+math.sin(angle)*220)
                 event=SDL_Event();event.type=p.SDL_MOUSEMOTION
                 event.motion.type=p.SDL_MOUSEMOTION;event.motion.x=x;event.motion.y=HEIGHT-y
                 SDL_PushEvent(ctypes.byref(event));self.events()
                 self.game.tick(0,aim=self.world_mouse)
                 self.draw()
-                if x!=620:horizontal=4 if x<620 else 0
+                if x!=round(cx):horizontal=4 if x<cx else 0
                 expected=horizontal if mode==2 else index
                 check(f'mouse_render_{mode}d_direction_{index}',self.player_facing==expected)
         self.game.set_mode(3)

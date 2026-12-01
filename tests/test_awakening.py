@@ -118,8 +118,8 @@ class AwakeningTests(unittest.TestCase):
                 back=c.to_world(*c.to_screen(*p))
                 self.assertAlmostEqual(back[0],p[0]);self.assertAlmostEqual(back[1],p[1])
             l,b,r,t=c.box(g.room['arena'])
-            self.assertGreaterEqual(l,76-.001);self.assertLessEqual(r,1204+.001)
-            self.assertGreaterEqual(b,154-.001);self.assertLessEqual(t,666+.001)
+            self.assertGreaterEqual(l,0-.001);self.assertLessEqual(r,1280+.001)
+            self.assertGreaterEqual(b,0-.001);self.assertLessEqual(t,800+.001)
 
     def test_rotation_keeps_authored_maps_and_world_cover_unchanged(self):
         g=arena(6);g.obstacles=[(900,154,960,330)];before=g.obstacles[:];room=g.room.copy()

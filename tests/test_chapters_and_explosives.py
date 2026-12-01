@@ -5,7 +5,7 @@ import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from core import Game,Actor,Crate,Bullet,Grenade,BOSS_KINDS,LEFT,RIGHT,BOTTOM,TOP
-from camera import Camera
+from camera import Camera, VIEW_LEFT, VIEW_BOTTOM, VIEW_RIGHT, VIEW_TOP
 
 def arena():
     g=Game();g.start();g.obstacles=[];g.crates=[];g.supplies=[];g.seams=[]
@@ -190,13 +190,14 @@ class CameraTests(unittest.TestCase):
     def test_camera_scrolls_and_keeps_aim_transform_invertible(self):
         c=Camera();c.follow(Actor(2000,800),(76,154,3200,1178))
         self.assertGreater(c.x,0);self.assertGreater(c.y,0)
-        for p in [(0,0),(700,350),(1204,666)]:
+        for p in [(0,0),(700,350),(1280,800)]:
             self.assertEqual(c.to_screen(*c.to_world(*p)),p)
 
     def test_camera_is_clamped_to_room_edges(self):
         c=Camera();bounds=(76,154,3200,1178)
-        c.follow(Actor(90,176),bounds);self.assertEqual((c.x,c.y),(0,0))
+        # The room edge sits exactly on the window edge at both ends.
+        c.follow(Actor(90,176),bounds);self.assertEqual((c.x,c.y),(76-VIEW_LEFT,154-VIEW_BOTTOM))
         c.follow(Actor(3190,1150),bounds)
-        self.assertEqual((c.x,c.y),(3200-RIGHT,1178-TOP))
+        self.assertEqual((c.x,c.y),(3200-VIEW_RIGHT,1178-VIEW_TOP))
 
 if __name__=='__main__':unittest.main()
