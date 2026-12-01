@@ -148,6 +148,9 @@ class Actor:
     @property
     def box(self):
         # y is the foot anchor plus 22px. Include the sprite's head and torso.
+        if not self.body_turn:
+            half=self.half_width
+            return self.x-half,self.y-22,self.x+half,self.y+self.head_height
         a,b,c,d=turn_box((-self.half_width,-22,self.half_width,self.head_height),-self.body_turn)
         return self.x+a,self.y+b,self.x+c,self.y+d
 
@@ -310,6 +313,9 @@ class Game:
         self._navigator = None
         self._nav_cache = {}
         self._nav_revision = 0
+        self._tick_id = 0
+        self._nav_layout_key = None
+        self._nav_layout = None
 
     @property
     def room(self):
@@ -372,7 +378,7 @@ class Game:
         for key in ('arena',):
             if key in room:room[key]=turn_box(room[key],turns)
         self.levels=list(self.levels);self.levels[self.room_index]=room
-        self._nav_signature=None;self._nav_cache.clear()
+        self._nav_layout_key=None
 
     def rotate_view(self,step):
         if self.state!='playing' or self.mode!=4:return False
@@ -545,6 +551,8 @@ class Game:
         self.grace = 1.8 if self.room_index<3 else 1.2
         self._nav_signature = None
         self._nav_cache = {}
+        self._nav_layout_key = None
+        self.prebuild_navigation()
         self.combo,self.combo_left,self.popups = 0,0.,[]
         if retry:
             self.grenade_stock = self.entry_grenades
@@ -1325,8 +1333,8 @@ class Game:
         self.destroyed_cover += len(removed)+len(broken)
         if removed and self.mode==2:self.settle_supplies()
         if removed or broken:
+            self._nav_layout_key = None
             self._nav_signature = None
-            self._nav_cache.clear()
             for e in self.enemies:
                 e.route.clear();e.nav_left=0
             for i,r in enumerate(removed+[c.box for c in broken]):
@@ -1385,8 +1393,53 @@ class Game:
             p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy-=460*dt
         self.fragments=[p for p in self.fragments if p.life>0]
 
+    def nav_layout(self):
+        """Pathfinding layout for this tick: static cover exact, crates snapped to an 8px grid."""
+        key=(self._tick_id,self.mode,self.view_turn,self._local_depth,
+             id(self.crates),len(self.crates),id(self.obstacles),len(self.obstacles))
+        if self._nav_layout_key!=key:
+            boxes=self._crate_boxes()
+            static=[s for s in self.movement_solids() if s not in boxes]
+            crates=[tuple(round(v/8)*8 for v in c.box) for c in self.crates if not c.held]
+            signature=(tuple(tuple(round(v,1) for v in r) for r in static),tuple(crates),self.bounds)
+            if signature!=self._nav_signature:
+                self._nav_signature=signature
+                self._nav_revision+=1
+            self._nav_layout=(signature,static+[c.box for c in self.crates if not c.held])
+            self._nav_layout_key=key
+        return self._nav_layout
+
+    def _crate_boxes(self):
+        return {c.box for c in self.crates if not c.held}
+
+    def navigator_for(self, enemy):
+        signature,solids=self.nav_layout()
+        shape=(enemy.half_width,enemy.head_height)
+        key=(signature,shape)
+        navigator=self._nav_cache.get(key)
+        if navigator is None:
+            if len(self._nav_cache)>=12:
+                self._nav_cache.pop(next(iter(self._nav_cache)))
+            navigator=self._nav_cache[key]=Navigator(solids,
+                (self.left+enemy.half_width+1,self.bottom+22,self.right-enemy.half_width-1,self.top-enemy.head_height),
+                segment_box,enemy.half_width,enemy.head_height)
+        return navigator
+
+    def prebuild_navigation(self):
+        """Build the 3D map on chapter entry so the first switch into 3D does not stall."""
+        if not self.enemies:return
+        mode=self.mode
+        self.mode=3;self._nav_layout_key=None
+        try:
+            for shape in {(e.half_width,e.head_height):e for e in self.enemies if e.kind not in BOSS_KINDS}.values():
+                self.navigator_for(shape)
+        finally:
+            self.mode=mode;self._nav_layout_key=None
+
     def blocked(self, x1, y1, x2, y2):
-        return any(segment_box(x1, y1, x2, y2, b) is not None for b in self.solids())
+        lx,hx=(x1,x2) if x1<x2 else (x2,x1);ly,hy=(y1,y2) if y1<y2 else (y2,y1)
+        return any(b[0]<=hx and b[2]>=lx and b[1]<=hy and b[3]>=ly
+                   and segment_box(x1, y1, x2, y2, b) is not None for b in self.solids())
 
     def chase(self, enemy, speed, dt, target=None):
         """Use the same collision body as the player; never move through cover."""
@@ -1415,18 +1468,7 @@ class Game:
             dx=clamp(target_x-enemy.x,-speed*dt,speed*dt)
             self.move_actor(enemy,dx,0,dt,True)
         else:
-            solids=self.movement_solids()
-            signature=tuple(tuple(round(v,1) for v in rect) for rect in solids)
-            if signature!=self._nav_signature:
-                self._nav_signature=signature
-                self._nav_revision+=1
-                self._nav_cache.clear()
-            shape=(enemy.half_width,enemy.head_height)
-            if shape not in self._nav_cache:
-                self._nav_cache[shape]=Navigator(solids,
-                    (self.left+enemy.half_width+1,self.bottom+22,self.right-enemy.half_width-1,self.top-enemy.head_height),
-                    segment_box,enemy.half_width,enemy.head_height)
-            self._navigator=self._nav_cache[shape]
+            self._navigator=self.navigator_for(enemy)
             enemy.nav_left-=dt
             goal=target or (self.player.x,self.player.y)
             if (enemy.nav_left<=0 or enemy.nav_revision!=self._nav_revision
@@ -1458,13 +1500,19 @@ class Game:
         ox,oy=turn_point(0,24,-enemy.body_turn)
         x,y=enemy.x+ox,enemy.y+oy
         points=[(x,y)]
+        reach=GUARD_SIGHT
+        cover=[r for r in self.solids()
+               if r[0]<x+reach and r[2]>x-reach and r[1]<y+reach and r[3]>y-reach]
         for i in range(19):
             offset=(i/9-1)*SIGHT_HALF_ANGLE
             angle=enemy.look_angle+offset
             length=GUARD_SIGHT*cos(SIGHT_HALF_ANGLE)/cos(offset)
             dx,dy=cos(angle)*length,sin(angle)*length
-            end=min((t for r in self.solids()
-                     if (t:=segment_box(x,y,x+dx,y+dy,r)) is not None),default=1.)
+            ex,ey=x+dx,y+dy
+            lx,hx=(x,ex) if x<ex else (ex,x);ly,hy=(y,ey) if y<ey else (ey,y)
+            end=min((t for r in cover
+                     if r[0]<=hx and r[2]>=lx and r[1]<=hy and r[3]>=ly
+                     and (t:=segment_box(x,y,ex,ey,r)) is not None),default=1.)
             if abs(dx)>.001:
                 end=min(end,((self.right if dx>0 else self.left)-x)/dx)
             if abs(dy)>.001:
@@ -1773,6 +1821,7 @@ class Game:
     @gravity_frame
     def tick_world(self, dt, move=(0, 0), aim=(900, 300)):
         dt = clamp(dt, 0, .05)
+        self._tick_id += 1
         if self.state in ('dead','over'):
             self.advance_deaths(dt)
             return

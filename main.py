@@ -343,7 +343,7 @@ class App:
         step=round(angle*50);angle=step/50
         self.character_mesh(image,region,x,y,size,alpha,
                             lambda dx,dy:deform_upper_point(dx,dy,angle,side),flip,first,
-                            cache_key=('upper',step,side))
+                            columns=10,rows=9,cache_key=('upper',step,side))
 
     def character_mesh(self, image, region, x, y, size, alpha, deform, flip=False, first=0.,
                        columns=16, rows=14, cache_key=None):
@@ -381,7 +381,7 @@ class App:
         side=-1 if flip else 1
         self.character_mesh(image,atlas_region(frame,image.w,image.h),x,y,84*self.scene_scale,
                             alpha,lambda dx,dy:deform_patient_look(dx,dy,pitch,side,frame),
-                            flip,columns=22,rows=26,cache_key=('look',step,side,frame))
+                            flip,columns=12,rows=14,cache_key=('look',step,side,frame))
         self.player_layers={'lower':(frame,flip),'pitch':pitch}
 
     def character_layers(self, upper, lower, x, y, size=84, alpha=255, angle=0, flip=False):
