@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from math import hypot, ceil, sin, cos, atan2, pi
 import json
 from pathlib import Path
-from visuals import direction_index, torso_angle, deform_upper_point
+from visuals import (KNIFE_FRAME_ENDS, KNIFE_IMPACT_TIME, direction_index,
+                     torso_angle, deform_upper_point, PATIENT_EYE_HEIGHT,
+                     PATIENT_SIDE_DEAD_ZONE, patient_look_target, ease_patient_look)
 from navigation import Navigator
 from hazards import GravityLock, LaserBeam, ObservationWindow, Seam
 from space import turn_point,turn_box,gravity_frame
@@ -176,6 +178,13 @@ class ThrownKnife:
 
 
 @dataclass
+class KnifeAction:
+    kind: str
+    direction: tuple[float, float]
+    elapsed: float = 0.
+
+
+@dataclass
 class Bullet:
     x: float
     y: float
@@ -268,6 +277,8 @@ class Game:
         self.time_left = 0.0
         self.time_frozen = False
         self.knife_throws = 0
+        self.knife_action = None
+        self.player_look_pitch = 0.
         self.knife_throw_left = 0.0
         self.melee_left = 0.0
         self.roll_left = self.roll_cooldown = 0.
@@ -327,6 +338,8 @@ class Game:
             for obj in collection:
                 obj.x,obj.y=point(obj.x,obj.y);obj.vx,obj.vy=point(obj.vx,obj.vy)
         for b in self.blasts:b.x,b.y=point(b.x,b.y)
+        if self.knife_action:
+            self.knife_action.direction=point(*self.knife_action.direction)
         self.obstacles=[turn_box(r,turns) for r in self.obstacles]
         self.reinforced={turn_box(r,turns) for r in self.reinforced}
         self.supplies=[point(*p) for p in self.supplies]
@@ -506,6 +519,8 @@ class Game:
         self.time_left = 0.0
         self.time_frozen = False
         self.knife_throw_left = self.melee_left = 0.0
+        self.knife_action = None
+        self.player_look_pitch = 0.
         self.roll_left = self.roll_cooldown = 0.
         self.roll_direction = (1.,0.)
         self.clear = False
@@ -620,6 +635,9 @@ class Game:
         """Move in screen coordinates so rotated rooms keep the same controls."""
         if self.state!="playing" or self.roll_cooldown>0:
             return False
+        if self.knife_action and self.knife_action.elapsed<KNIFE_IMPACT_TIME[self.knife_action.kind]:
+            return False
+        self.knife_action=None
         x,y=move
         if self.mode==2:
             y=0
@@ -817,15 +835,9 @@ class Game:
 
     @gravity_frame
     def throw_knife(self,aim):
-        if self.state!='playing' or not self.knife_owned or self.knife_throw_left>0 or self.roll_left>0:
+        if self.knife_throw_left>0 or not self.start_knife_action('throw',aim):
             return False
-        x,y=self.player.x,self.player.y+24
-        dx,dy=unit(aim[0]-x,aim[1]-y)
-        self.knives.append(ThrownKnife(x,y,dx*960,dy*960,direct=True,path=[(x,y)]))
-        self.knife_throws += 1
         self.knife_throw_left = KNIFE_THROW_COOLDOWN
-        self.knife_owned=False
-        self.events.append('throw')
         return True
 
     def recall_knife(self):
@@ -845,7 +857,7 @@ class Game:
 
     @gravity_frame
     def place_knife(self, aim):
-        if self.state!='playing' or self.mode!=3 or not self.knife_owned:
+        if self.state!='playing' or self.mode!=3 or not self.knife_owned or self.knife_action:
             return False
         x,y=self.player.x,self.player.y+24
         target=(clamp(aim[0],self.left+10,self.right-10),clamp(aim[1],self.bottom+10,self.top-10))
@@ -861,16 +873,41 @@ class Game:
 
     @gravity_frame
     def melee(self, aim):
-        if self.state!='playing' or not self.knife_owned or self.melee_left>0 or self.roll_left>0:
+        if self.melee_left>0 or not self.start_knife_action('melee',aim):
             return False
-        x,y=self.player.x,self.player.y+24
-        dx,dy=unit(aim[0]-x,aim[1]-y)
-        end=(x+dx*76,y+dy*76)
-        self.knife_contact(x,y,*end)
-        self.effects.append([*end,.22,'melee'])
-        self.events.append('swing')
         self.melee_left=.38
         return True
+
+    def start_knife_action(self, kind, aim):
+        if self.state!='playing' or not self.knife_owned or self.knife_action or self.roll_left>0:
+            return False
+        self.knife_action=KnifeAction(kind,unit(aim[0]-self.player.x,aim[1]-self.player.y-24))
+        return True
+
+    def update_knife_action(self, dt):
+        action=self.knife_action
+        if not action:
+            return
+        previous=action.elapsed
+        action.elapsed+=dt
+        if previous<KNIFE_IMPACT_TIME[action.kind]<=action.elapsed:
+            self.finish_knife_strike(action)
+        if action.elapsed>=KNIFE_FRAME_ENDS[action.kind][-1]:
+            self.knife_action=None
+
+    def finish_knife_strike(self, action):
+        x,y=self.player.x,self.player.y+24
+        dx,dy=action.direction
+        if action.kind=='throw':
+            self.knives.append(ThrownKnife(x,y,dx*960,dy*960,direct=True,path=[(x,y)]))
+            self.knife_throws+=1
+            self.knife_owned=False
+            self.events.append('throw')
+        else:
+            end=(x+dx*76,y+dy*76)
+            self.knife_contact(x,y,*end)
+            self.effects.append([*end,.22,'melee'])
+            self.events.append('swing')
 
     @gravity_frame
     def throw_grenade(self, aim):
@@ -1632,6 +1669,24 @@ class Game:
         self.tick_world(dt,move,aim)
         self.apply_boss_shift()
 
+    def update_player_look(self, dt, aim):
+        actor=self.player
+        dx=aim[0]-actor.x
+        if self.mode!=2:
+            actor.facing=direction_index(dx,aim[1]-actor.y-24,self.mode)
+            self.player_look_pitch=0.
+            return
+        if abs(dx)>PATIENT_SIDE_DEAD_ZONE:
+            actor.facing=direction_index(dx,0,2)
+        elif actor.facing not in (0,4):
+            actor.facing=4 if actor.facing in (3,5) else 0
+        dy=aim[1]-actor.y-PATIENT_EYE_HEIGHT
+        if self.knife_action:
+            vx,vy=self.knife_action.direction
+            dx,dy=vx*100,vy*100
+        target=patient_look_target(dx,dy)
+        self.player_look_pitch=ease_patient_look(self.player_look_pitch,target,dt)
+
     @gravity_frame
     def tick_world(self, dt, move=(0, 0), aim=(900, 300)):
         dt = clamp(dt, 0, .05)
@@ -1640,7 +1695,6 @@ class Game:
             return
         if self.state != "playing":
             return
-        self.player.facing = direction_index(aim[0]-self.player.x,aim[1]-self.player.y-24,self.mode)
         self.elapsed += dt
         self.hint_left = max(0, self.hint_left-dt)
         self.roll_cooldown=max(0,self.roll_cooldown-dt)
@@ -1661,11 +1715,14 @@ class Game:
         before = self.player.x, self.player.y
         travel=ROLL_SPEED*min(dt,self.roll_left) if rolling else self.speed*dt
         self.move_actor(self.player,mx*travel,my*travel,dt,self.mode==2)
+        self.update_player_look(dt,aim)
         moving = hypot(self.player.x-before[0], self.player.y-before[1]) > .01
         self.time_frozen = self.mode == 4 and not moving
         world_dt = 0.0 if self.time_frozen else dt
-        self.effects = [[x,y,life-world_dt,kind] for x,y,life,kind in self.effects if life>world_dt]
+        self.effects = [[x,y,remaining,kind] for x,y,life,kind in self.effects
+                        if (remaining:=life-(dt if kind=='melee' else world_dt))>0]
         self.popups = [[x,y+38*dt,text,life-dt,kind] for x,y,text,life,kind in self.popups if life>dt]
+        self.update_knife_action(dt)
         if self.held:
             ox,oy=turn_point(0,49,-self.view_turn if not self._local_depth else 0)
             self.held.x,self.held.y=self.player.x+ox,self.player.y+oy

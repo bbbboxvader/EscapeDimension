@@ -138,10 +138,24 @@ class AwakeningTests(unittest.TestCase):
 class FallingWeaponTests(unittest.TestCase):
     def test_one_knife_inventory_throw_and_recovery(self):
         g=arena();self.assertTrue(g.knife_owned)
-        self.assertTrue(g.throw_knife((900,500)));self.assertFalse(g.knife_owned)
-        self.assertFalse(g.throw_knife((900,500)));self.assertEqual(len(g.knives),1)
+        self.assertTrue(g.throw_knife((900,500)));self.assertTrue(g.knife_owned)
+        self.assertFalse(g.throw_knife((900,500)));self.assertFalse(g.knives)
+        for _ in range(3):g.tick(.04)
+        self.assertTrue(g.knife_owned);self.assertFalse(g.knives)
+        g.tick(.02)
+        self.assertFalse(g.knife_owned);self.assertEqual(len(g.knives),1)
         g.knives[0].x,g.knives[0].y=g.player.x+20,g.player.y
         self.assertTrue(g.pickup());self.assertTrue(g.knife_owned);self.assertFalse(g.knives)
+
+    def test_throw_animation_can_release_while_four_d_keeps_projectile_still(self):
+        g=arena();g.set_mode(4)
+        self.assertTrue(g.throw_knife((900,324)))
+        for _ in range(4):g.tick(.04)
+        self.assertTrue(g.time_frozen)
+        knife=g.knives[0]
+        self.assertEqual((knife.x,knife.y),(g.player.x,g.player.y+24))
+        g.tick(.04,(1,0))
+        self.assertGreater(knife.x,g.player.x)
 
     def test_fast_horizontal_crate_and_knife_do_not_kill(self):
         for cls in (Crate,ThrownKnife):

@@ -51,9 +51,13 @@ class CombatChanges(unittest.TestCase):
         victim=Actor(565,300,'sentry');g.enemies=[victim]
         g.obstacles=[(530,280,535,395)]
         self.assertTrue(g.melee((565,324)));self.assertTrue(victim.alive)
-        g.obstacles=[]
         for _ in range(10):g.tick(.05)
+        self.assertTrue(victim.alive)
+        g.obstacles=[]
         self.assertTrue(g.melee((565,324)))
+        g.tick(.05)
+        self.assertTrue(victim.alive)
+        g.tick(.01)
         self.assertFalse(victim.alive);self.assertTrue(g.knife_owned)
 
     def test_guard_only_fires_inside_a_visible_cone(self):
