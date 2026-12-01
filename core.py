@@ -49,6 +49,7 @@ VOLLEY_RELOAD = 3.5
 SPRING_HEIGHT = 480.0
 SPRING_SPEED = (2*GRAVITY*SPRING_HEIGHT)**.5
 SPRING_HALF = 30.0
+SUPPLY_HALF = 31.0
 COMBO_WINDOW = 2.5
 KILL_SCORE = 100
 ASSASSIN_BONUS = 150
@@ -297,6 +298,7 @@ class Game:
         self.combo_left = 0.0
         self.assassinations = 0
         self.popups = []
+        self.death_cause = 'hits'
         self._nav_signature = None
         self._navigator = None
         self._nav_cache = {}
@@ -508,6 +510,7 @@ class Game:
                     e.x=(self.command_window.box[0]+self.command_window.box[2])/2
                     e.y=self.command_window.box[1]+12
                     e.hp=e.max_hp=self.command_window.max_hp
+        if self.mode==2:self.settle_supplies()
         errors = self.layout_errors()
         if errors:
             raise ValueError(f"Invalid room {self.room_index+1}: " + "; ".join(errors))
@@ -625,6 +628,7 @@ class Game:
             return False
         self.player.hp -= 1
         self.player.hurt_left = .8
+        self.death_cause = 'hits'
         self.combo = 0
         self.events += ["hit", "hurt"]
         if self.player.hp == 0:
@@ -687,6 +691,7 @@ class Game:
         if old_mode == 2 and mode != 2:
             self.clear_phases()
         if old_mode != 2 and mode == 2:
+            self.settle_supplies()
             for knife in self.knives:
                 knife.direct = False
                 knife.vx = knife.vy = 0
@@ -708,7 +713,7 @@ class Game:
                 enemy.vy = 0.0
         if mode == 4:
             self.time_left, self.selected = 10.0, 0
-            self.message('각성: Z/X 공간 회전 / 휠 과거 선택 / Enter 이동' if self.awakened else '정지 중에도 10초 제한은 흐릅니다. 휠로 과거 선택, Enter로 이동',4.5)
+            self.message('각성: Z/X 공간 회전 / ←→ 과거 선택 / Space 이동' if self.awakened else '정지 중에도 10초 제한은 흐릅니다. ←→로 과거 선택, Space로 이동',4.5)
         self.events.append("switch")
         return True
 
@@ -725,6 +730,17 @@ class Game:
                 half=(body.box[2]-body.box[0])/2
                 if self.overlap(body.box,fence):
                     body.x=left-half-1 if body.x<(left+right)/2 else right+half+1
+
+    @gravity_frame
+    def settle_supplies(self):
+        """2D: supply boxes rest on the floor or the first ledge below them."""
+        supports=list(self.obstacles)+[seam.box for seam in self.seams if not seam.broken]
+        bottom=self.movement_bounds()[1]
+        settled=[]
+        for x,y in self.supplies:
+            tops=[r[3] for r in supports if x+20>r[0] and x-20<r[2] and r[3]<=y-SUPPLY_HALF+.5]
+            settled.append((x,max([bottom]+tops)+SUPPLY_HALF))
+        self.supplies=settled
 
     def leave_time(self):
         if self.mode != 4:
@@ -927,16 +943,30 @@ class Game:
             walls.append(self.gravity_lock.gate)
         return self.obstacles + walls + [c.box for c in self.crates if not c.held and c is not skip]
 
-    def movement_solids(self):
-        pits = [seam.box for seam in self.seams] if self.mode!=2 else []
+    def movement_solids(self, actor=None):
+        pits = [seam.box for seam in self.seams] if self.mode!=2 and actor is not self.player else []
         return self.solids() + pits
+
+    def over_pit(self):
+        """3D/4D: the player's feet are past the edge of a black chasm."""
+        if self.mode==2:return None
+        x,y=self.player.x,self.player.y-10
+        return next((seam for seam in self.seams
+                     if seam.box[0]+4<x<seam.box[2]-4 and seam.box[1]+4<y<seam.box[3]-4),None)
+
+    def fall_into_pit(self):
+        self.death_cause='pit'
+        self.popup(self.player.x,self.player.y+60,'낭떠러지 추락','fall',1.6)
+        self.events.append('fall')
+        self.die()
 
     def move_actor(self, actor, dx, dy, dt, gravity=False):
         before_x,before_y = actor.x,actor.y
         left,bottom,right,top=self.movement_bounds(actor)
+        solids=self.movement_solids(actor)
         actor.x += dx
         actor.x = clamp(actor.x, left+actor.half_width+1, right-actor.half_width-1)
-        for box in self.movement_solids():
+        for box in solids:
             if self.overlap(actor.box, box):
                 if dx > 0: actor.x = box[0]-actor.half_width
                 elif dx < 0: actor.x = box[2]+actor.half_width
@@ -947,7 +977,7 @@ class Game:
         actor.y = clamp(actor.y+dy, bottom+PLAYER_HALF, top-actor.head_height)
         if actor.y in (bottom+PLAYER_HALF, top-actor.head_height):
             actor.vy = 0
-        for box in self.movement_solids():
+        for box in solids:
             if self.overlap(actor.box, box):
                 if dy < 0 and (not gravity or old_y-PLAYER_HALF >= box[3]-.5):
                     actor.y, actor.vy = box[3]+PLAYER_HALF, 0
@@ -985,6 +1015,7 @@ class Game:
             return
         self.player.hp=max(0,self.player.hp-amount)
         self.player.hurt_left=.8
+        self.death_cause='fall'
         self.combo=0
         self.events += ['hit','hurt','fall']
         if self.player.hp==0:
@@ -995,6 +1026,7 @@ class Game:
             return
         seam.broken=True
         self.destroyed_cover+=1
+        self.settle_supplies()
         for index in range(7):
             angle=index*2.4
             self.fragments.append(Fragment(x,y,cos(angle)*150,sin(angle)*110+70))
@@ -1272,6 +1304,7 @@ class Game:
         broken=[c for c in self.crates if self.distance_to_rect(x,y,c.box)<=radius]
         self.crates=[c for c in self.crates if c not in broken]
         self.destroyed_cover += len(removed)+len(broken)
+        if removed and self.mode==2:self.settle_supplies()
         if removed or broken:
             self._nav_signature = None
             self._nav_cache.clear()
@@ -1716,6 +1749,9 @@ class Game:
         travel=ROLL_SPEED*min(dt,self.roll_left) if rolling else self.speed*dt
         self.move_actor(self.player,mx*travel,my*travel,dt,self.mode==2)
         self.update_player_look(dt,aim)
+        if self.over_pit():
+            self.fall_into_pit()
+            return
         moving = hypot(self.player.x-before[0], self.player.y-before[1]) > .01
         self.time_frozen = self.mode == 4 and not moving
         world_dt = 0.0 if self.time_frozen else dt

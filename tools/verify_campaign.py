@@ -88,7 +88,7 @@ try:
     point=app.camera.to_screen(points[index][1],points[index][2])
     click(*point);click(*point,kind=p.SDL_MOUSEBUTTONUP)
     check('scrolled_ghost_click_selects_correct_past_position',g.selected==index)
-    key(p.SDLK_RETURN)
+    key(p.SDLK_SPACE)
     check('scrolled_rewind_returns_to_world_position',g.mode==3 and g.player.x==points[index][1])
     chapter(0);app.game.set_mode(2);app.draw();app.screenshot(str(out/'chapter-01-entry.png'))
     report={'status':'pass','count':len(checks),'checks':checks,'chapters':12}

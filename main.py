@@ -68,6 +68,7 @@ class App:
         self.selected_chapter = (getattr(args,'chapter',None) or 1)-1
         self.menu, self.menu_focus = 'home', 0
         self.pause_focus = 0
+        self.wheel_ready = 0.0
         self.campaign_active = False
         self.checkpoint_player = None
         save_path = None
@@ -218,6 +219,16 @@ class App:
                 self.menu_focus=1-self.menu_focus
             elif key==p.SDLK_RETURN:
                 self.activate_menu()
+
+    def wheel_dimension(self, notches):
+        """Wheel up: 2D -> 3D -> 4D, wheel down: back. One step per notch burst."""
+        g=self.game
+        if (not notches or g.state!='playing' or self.paused or self.help or self.intro.active
+                or self.ui_time<self.wheel_ready):
+            return False
+        target=int(clamp(g.mode+(1 if notches>0 else -1),2,4))
+        self.wheel_ready=self.ui_time+.18
+        return target!=g.mode and g.set_mode(target)
 
     def return_to_title(self):
         """Leave the run; the chapter-entrance autosave stays available as 이어하기."""
@@ -560,11 +571,12 @@ class App:
                     elif self.game.state in ("dead","over","won"):
                         if self.game.death_finished:self.game.retry()
                     elif not self.paused and not self.help:
-                        if self.game.mode==4: self.game.rewind()
-                        elif self.game.clear: self.game.next_room()
+                        if self.game.mode!=4 and self.game.clear: self.game.next_room()
                 elif self.game.state=="playing" and not self.paused and not self.help:
                     if key in (p.SDLK_2,p.SDLK_3,p.SDLK_4): self.game.set_mode(key-p.SDLK_0)
-                    elif key==p.SDLK_SPACE and not was_down: self.game.jump()
+                    elif key==p.SDLK_SPACE and not was_down:
+                        if self.game.mode==4:self.game.rewind()
+                        else:self.game.jump()
                     elif key in (p.SDLK_LSHIFT,p.SDLK_RSHIFT) and not was_down:
                         self.game.start_roll(self.roll_direction())
                     elif key==p.SDLK_e: self.game.pickup()
@@ -587,7 +599,7 @@ class App:
                     button=self.pause_button_at(self.mouse)
                     if button is not None:self.pause_focus=button
             elif event.type == p.SDL_MOUSEWHEEL:
-                if self.game.mode==4:self.game.select_rewind(-event.y)
+                self.wheel_dimension(event.y)
             elif event.type == p.SDL_MOUSEBUTTONDOWN:
                 self.mouse=(event.x,HEIGHT-event.y)
                 if self.intro.active:
@@ -744,7 +756,7 @@ class App:
             self.text("WORLD PAUSED" if g.time_frozen else "WORLD MOVING",880,610,14,PURPLE)
             self.rect(880,596,1158,600,(224,216,237),True)
             self.rect(880,596,880+278*max(0,g.time_left)/10,600,PURPLE,True)
-        self.text('좌클릭 휘두르기   우클릭 투척   R 칼 되감기   E 집기   G 수류탄   2/3/4 차원   F1 도움말',286,30,14,MUTED)
+        self.text('좌클릭 휘두르기   우클릭 투척   R 칼 되감기   E 집기   G 수류탄   2/3/4·휠 차원   F1 도움말',286,30,14,MUTED)
         self.text(('각성 ON' if g.awakened else '6챕터 클리어 시 각성')+f' / 회전 {g.view_turn*90}°',92,530,14,PURPLE if g.awakened else MUTED)
         if g.hint_left>0 and boss and ('각성' in g.hint or '칼' in g.hint):self.text(g.hint,92,604,14,CYAN)
         if g.mode==2:
@@ -826,7 +838,7 @@ class App:
             color=PURPLE if safe else RED
             p.draw_circle(tx,95,7 if i==g.selected else 4,*color,255,i==g.selected)
         ago,x,y,safe=points[g.selected]
-        self.text(f"{ago:g}초 전 / {g.precision:g}초 간격  ·  휠·방향키 선택 / Enter 이동",334,65,16,PURPLE if safe else RED)
+        self.text(f"{ago:g}초 전 / {g.precision:g}초 간격  ·  ←→·클릭 선택 / Space 이동",334,65,16,PURPLE if safe else RED)
 
     def world(self):
         """Project an isolated render copy through the same camera used by aiming."""
@@ -935,11 +947,12 @@ class App:
             if seam.broken and g.mode==2:
                 self.rect(l,b,r,t,INK,False,45)
                 continue
+            self.rect(l,b,r,t,(18,23,33),True)
+            self.rect(l,b,r,t,INK)
             if g.mode==2:
-                self.draw_wall(seam.box,(131,148,173))
-            else:
-                self.rect(l,b,r,t,(18,23,33),True)
-                self.rect(l,b,r,t,INK)
+                for y in range(int(b)+18,int(t)-8,46):
+                    self.line(l+6,y,l+(r-l)*.45,y+12,(70,76,88),200)
+                    self.line(l+(r-l)*.45,y+12,r-8,y+4,(70,76,88),200)
             self.text('파괴 가능' if g.mode==2 else '낭떠러지',l+10,t+18,14,INK)
         if g.gravity_lock:
             lock=g.gravity_lock
@@ -1276,7 +1289,7 @@ class App:
             g=self.game
             if g.state=="dead" and g.death_finished:
                 self.panel("페이지를 다시 펼칩니다",f"나이 +{g.last_age_cost}  /  현재 {g.age}세",[
-                    "세 번 피격되어 이번 시도가 끝났습니다.","체력이 회복되고 해당 방의 진입 상태로 돌아갑니다.",
+                    {'pit':'낭떠러지로 떨어져 이번 시도가 끝났습니다.','fall':'높은 곳에서 떨어져 이번 시도가 끝났습니다.'}.get(g.death_cause,'세 번 피격되어 이번 시도가 끝났습니다.'),"체력이 회복되고 해당 방의 진입 상태로 돌아갑니다.",
                     f"다음 연속 사망의 기본 비용: +{2**g.streak}세","4D 종료 비용은 사망 비용과 별도로 적용됩니다."],"Enter  이 방 다시 도전   ·   Esc  메인 화면")
             elif g.state=="over" and g.death_finished:
                 self.panel("수명을 모두 사용했습니다",f"AGE {g.age}  /  40세 도달",[
@@ -1296,7 +1309,7 @@ class App:
                 "3D에서 C 칼 배치 / 2D에서 낙하 / E 칼·보급품 회수",
                 "Shift 구르기 / Q 상자 / G 수류탄 / R 칼 되감기",
                 "검은 경계: 2D 벽·3D 낭떠러지 / 파란 펜스: 3D 벽·2D 통과",
-                "4D: 휠 선택·Enter 이동 / 각성 후 Z/X 회전"],"닫기  ·  F1 / Esc")
+                "휠: 차원 전환 / 4D: ←→ 선택·Space 이동 / 각성 후 Z/X 회전"],"닫기  ·  F1 / Esc")
         if self.game.state=='title':
             x,y=self.mouse
             for offset in range(7):
@@ -1437,9 +1450,10 @@ class App:
         before=self.game.player.x
         press(p.SDLK_4);self.game.tick(.04)
         check('key_4_freezes_world',self.game.mode==4 and self.game.time_frozen)
-        press(p.SDLK_SPACE);check('space_does_not_jump_in_4d',self.game.player.vy==0)
-        press(p.SDLK_RIGHT);press(p.SDLK_RETURN)
-        check('enter_rewind_returns_3d',self.game.mode==3 and self.game.age==21 and self.game.player.x<before)
+        press(p.SDLK_RETURN);check('enter_does_not_rewind_in_4d',self.game.mode==4)
+        press(p.SDLK_RIGHT);press(p.SDLK_SPACE)
+        check('space_rewinds_in_4d_without_jumping',self.game.mode==3 and self.game.age==21
+              and self.game.player.x<before and self.game.player.vy==0)
         supply=self.game.supplies[0]
         self.game.player.x,self.game.player.y=supply
         press(p.SDLK_e);check('key_e_loots_grenades',self.game.grenade_stock==2)
