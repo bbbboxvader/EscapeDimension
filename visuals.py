@@ -1,5 +1,5 @@
 """Pure direction and atlas geometry shared by the renderer and tests."""
-from math import atan2, floor, pi, sin, cos
+from math import atan2, floor, pi, sin, cos, expm1
 from bisect import bisect_right
 
 DIRECTIONS = ('E', 'NE', 'N', 'NW', 'W', 'SW', 'S', 'SE')
@@ -8,6 +8,14 @@ KNIFE_FRAME_ENDS = {
     'throw': (.065, .135, .205, .31),
 }
 KNIFE_IMPACT_TIME = {'melee': KNIFE_FRAME_ENDS['melee'][0], 'throw': KNIFE_FRAME_ENDS['throw'][1]}
+PATIENT_EYE_HEIGHT = 35
+PATIENT_SIDE_DEAD_ZONE = 8
+# Neck pivots in the 256px cells of patient_cartoon.png.
+PATIENT_NECK_PIXELS = {
+    0: (136, 113), 4: (134, 112),
+    8: (136, 114), 9: (138, 113), 10: (149, 114), 11: (144, 114),
+    12: (136, 115), 13: (145, 114), 14: (153, 114), 15: (137, 114),
+}
 
 
 def patient_walk_frame(facing, phase=0):
@@ -30,6 +38,40 @@ def torso_angle(dx, dy):
 def smoothstep(low, high, value):
     t=max(0,min(1,(value-low)/(high-low)))
     return t*t*(3-2*t)
+
+
+def patient_look_target(dx, dy):
+    """Head pitch, positive upward for either side; limit the bend near vertical."""
+    return max(-.62,min(.68,atan2(dy,max(abs(dx),18))))
+
+
+def ease_patient_look(current, target, dt):
+    return current+(target-current)*-expm1(-18*dt)
+
+
+def deform_patient_look(x, y, pitch, side, frame):
+    """Move the cartoon head around its neck, with a small shoulder lean."""
+    waist=-.16
+    if y<=waist or not pitch:
+        return x,y
+    x*=side
+    nx,ny=PATIENT_NECK_PIXELS.get(frame,PATIENT_NECK_PIXELS[0])
+    nx,ny=nx/256-.5,.5-ny/256
+
+    def lean(px, py):
+        angle=pitch*.10*smoothstep(waist,ny,py)
+        c,s=cos(angle),sin(angle)
+        return px*c-(py-waist)*s,waist+px*s+(py-waist)*c
+
+    px,py=lean(x,y)
+    hx,hy=lean(nx,ny)
+    weight=(smoothstep(ny-.024,ny+.024,y)
+            *smoothstep(nx-.25,nx-.16,x)
+            *(1-smoothstep(nx+.16,nx+.25,x)))
+    angle=pitch*weight
+    c,s=cos(angle),sin(angle)
+    rx,ry=px-hx,py-hy
+    return side*(hx+rx*c-ry*s),hy+rx*s+ry*c
 
 
 def deform_upper_point(x, y, angle, side):

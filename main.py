@@ -35,7 +35,8 @@ from core import (Game, WIDTH, HEIGHT, LEFT, RIGHT, BOTTOM, TOP, clamp,
                   ENEMY_RELOAD_TIME, DEATH_DURATION, ROLL_DURATION, ROLL_COOLDOWN,
                   BOSS_KINDS, Grenade)
 from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
-                     deform_upper_point, patient_knife_frame, patient_walk_frame)
+                     deform_upper_point, deform_patient_look,
+                     patient_knife_frame, patient_walk_frame)
 from camera import Camera
 from space import turn_point
 
@@ -173,15 +174,19 @@ class App:
 
     def upper_mesh(self, image, region, x, y, size, alpha, angle, side, flip=False):
         """Continuous textured mesh with a fixed waist and flexible arm weights."""
+        first=.45-4/region[3]
+        self.character_mesh(image,region,x,y,size,alpha,
+                            lambda dx,dy:deform_upper_point(dx,dy,angle,side),flip,first)
+
+    def character_mesh(self, image, region, x, y, size, alpha, deform, flip=False, first=0.,
+                       columns=16, rows=14):
         sx,sy,sw,sh=region
-        columns,rows=16,14
-        first=.45-4/sh
         vertices=(SDL_Vertex*((columns+1)*(rows+1)))()
         for row in range(rows+1):
             fy=first+(1-first)*row/rows
             for col in range(columns+1):
                 fx=col/columns
-                dx,dy=deform_upper_point(fx-.5,fy-.5,angle,side)
+                dx,dy=deform(fx-.5,fy-.5)
                 vertex=vertices[row*(columns+1)+col]
                 vertex.position.x=x+dx*size;vertex.position.y=HEIGHT-y-dy*size
                 vertex.color.r=vertex.color.g=vertex.color.b=255;vertex.color.a=alpha
@@ -195,6 +200,15 @@ class App:
                 for i,value in enumerate((a,b,c,b,d,c)):indices[offset+i]=value
         if SDL_RenderGeometry(api.renderer,image.texture,vertices,len(vertices),indices,len(indices))!=0:
             raise RuntimeError('Character mesh rendering failed')
+
+    def patient_gaze(self, frame, x, y, alpha, flip):
+        image=self.motion_atlases['patient']
+        pitch=self.game.player_look_pitch
+        side=-1 if flip else 1
+        self.character_mesh(image,atlas_region(frame,image.w,image.h),x,y,84*self.scene_scale,
+                            alpha,lambda dx,dy:deform_patient_look(dx,dy,pitch,side,frame),
+                            flip,columns=22,rows=26)
+        self.player_layers={'lower':(frame,flip),'pitch':pitch}
 
     def character_layers(self, upper, lower, x, y, size=84, alpha=255, angle=0, flip=False):
         """Keep the belt attached while independently animating torso and legs."""
@@ -225,7 +239,12 @@ class App:
     def actor(self, actor, target, player=False, alpha=255):
         scale=self.scene_scale
         dx,dy = target[0]-actor.x, target[1]-(actor.y+24*scale)
-        facing = direction_index(dx,dy,self.game.mode) if player and actor.alive else actor.facing
+        facing=actor.facing
+        if player and actor.alive:
+            if self.game.mode==2:
+                facing=4 if facing in (3,4,5) else 0
+            else:
+                facing=direction_index(dx,dy,self.game.mode)
         if player:
             self.player_actor(actor,facing,dx,dy,alpha)
             return
@@ -283,20 +302,27 @@ class App:
             action_flip=vx<0 if abs(vx)>.001 else flip
             frame=patient_knife_frame(action.kind,action.elapsed)
             self.player_motion=(action.kind,frame)
-            pitch=clamp(torso_angle(vx,vy)*.24,-.25,.25)
-            self.character_frame(frame,x,y+18*scale,84,alpha,'patient',pitch,action_flip)
+            if g.mode==2:
+                self.patient_gaze(frame,x,y+18*scale,alpha,action_flip)
+            else:
+                pitch=clamp(torso_angle(vx,vy)*.24,-.25,.25)
+                self.character_frame(frame,x,y+18*scale,84,alpha,'patient',pitch,action_flip)
             return
         if g.mode==2:
-            angle=torso_angle(dx,dy)
-            self.character_layers(('patient',frame),('patient',frame),x,y+18*scale,84,alpha,angle,flip)
-            self.player_layers={'upper':('patient',frame),'lower':('patient',frame),'angle':angle}
+            self.patient_gaze(frame,x,y+18*scale,alpha,flip)
         else:
             bob=abs(math.sin(actor.walk_distance*.14))*1.5 if actor.moving else 0
             self.character_frame(frame,x,y+(18+bob)*scale,84,alpha,'patient',flip=flip)
         if g.knife_owned:
-            length=math.hypot(dx,dy) or 1
-            ux,uy=dx/length,dy/length
-            hx,hy=x+ux*15*scale,y+(22+uy*15)*scale
+            if g.mode==2:
+                side=-1 if flip else 1
+                pitch=g.player_look_pitch*.45
+                ux,uy=side*math.cos(pitch),math.sin(pitch)
+                hx,hy=x+side*18*scale,y+(6 if frame==0 else 10)*scale
+            else:
+                length=math.hypot(dx,dy) or 1
+                ux,uy=dx/length,dy/length
+                hx,hy=x+ux*15*scale,y+(22+uy*15)*scale
             self.line(hx,hy,hx+ux*7*scale,hy+uy*7*scale,INK,alpha)
             self.line(hx+ux*6*scale,hy+uy*6*scale,hx+ux*20*scale,hy+uy*20*scale,(48,83,105),alpha)
             self.line(hx+ux*7*scale-uy,hy+uy*7*scale+ux,
@@ -1074,14 +1100,18 @@ class App:
         self.game.player.x,self.game.player.y=620,340
         for mode in (2,3,4):
             press(p.SDLK_0+mode)
+            horizontal=0
             for index in range(8):
                 angle=index*math.pi/4
                 x=round(620+math.cos(angle)*220)
                 y=round(364+math.sin(angle)*220)
                 event=SDL_Event();event.type=p.SDL_MOUSEMOTION
                 event.motion.type=p.SDL_MOUSEMOTION;event.motion.x=x;event.motion.y=HEIGHT-y
-                SDL_PushEvent(ctypes.byref(event));self.events();self.draw()
-                expected=(4 if x<620 else 0) if mode==2 else index
+                SDL_PushEvent(ctypes.byref(event));self.events()
+                self.game.tick(0,aim=self.world_mouse)
+                self.draw()
+                if x!=620:horizontal=4 if x<620 else 0
+                expected=horizontal if mode==2 else index
                 check(f'mouse_render_{mode}d_direction_{index}',self.player_facing==expected)
         self.game.set_mode(3)
         self.game.player.moving=True;self.game.player.walk_distance=0;self.draw()
@@ -1089,11 +1119,21 @@ class App:
         self.game.player.walk_distance=33;self.draw()
         check('patient_sprites_animate_walk',first[0]=='patient' and self.player_motion!=first)
         self.game.set_mode(2);self.game.player.moving=False
-        self.mouse=(900,550);self.draw()
+        self.mouse=(900,550)
+        for _ in range(6):self.game.tick(.03,aim=self.world_mouse)
+        self.draw()
         up=self.player_layers
-        self.mouse=(900,200);self.draw()
-        check('two_d_torso_aims_up_and_down_without_turning_legs',
-              up['angle']>0 and self.player_layers['angle']<0 and up['lower']==self.player_layers['lower'])
+        self.mouse=(900,200)
+        for _ in range(6):self.game.tick(.03,aim=self.world_mouse)
+        self.draw()
+        check('two_d_gaze_looks_up_and_down_without_turning_legs',
+              up['pitch']>0 and self.player_layers['pitch']<0
+              and up['lower']==self.player_layers['lower'])
+        self.mouse=(315,490)
+        for _ in range(6):self.game.tick(.03,aim=self.world_mouse)
+        self.draw()
+        check('two_d_left_gaze_uses_same_positive_upward_pitch',
+              self.player_facing==4 and self.player_layers['pitch']>0)
         self.verify_waist_connections(check)
         # Keep the new input/physics paths inside the packaged EXE self-test too.
         self.game.start();self.game.room_index=11;self.game.load_room()

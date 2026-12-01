@@ -3,10 +3,32 @@ import unittest
 from math import cos, sin, radians
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from visuals import direction_index, atlas_region, motion_frame, torso_angle, deform_upper_point
+from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
+                     deform_upper_point, deform_patient_look, ease_patient_look,
+                     patient_look_target)
 
 
 class DirectionTests(unittest.TestCase):
+    def test_patient_gaze_moves_face_mirrored_and_leaves_the_hips_fixed(self):
+        for frame in (0,4,8,9,10,11,12,13,14,15):
+            for pitch in (-.66,.74):
+                self.assertEqual(deform_patient_look(.08,-.22,pitch,1,frame),(.08,-.22))
+                right=deform_patient_look(.15,.19,pitch,1,frame)
+                left=deform_patient_look(-.15,.19,pitch,-1,frame)
+                self.assertAlmostEqual(right[0],-left[0])
+                self.assertAlmostEqual(right[1],left[1])
+                self.assertGreater((right[1]-.19)*pitch,0)
+
+    def test_patient_gaze_eases_at_the_same_rate_across_frame_sizes(self):
+        target=patient_look_target(0,240)
+        self.assertGreater(target,0)
+        self.assertLess(target,radians(45))
+        self.assertLess(patient_look_target(0,-240),0)
+        half=ease_patient_look(0,target,.025)
+        self.assertTrue(0<half<target)
+        self.assertAlmostEqual(ease_patient_look(half,target,.025),
+                               ease_patient_look(0,target,.05))
+
     def test_belt_vertices_remain_attached_at_every_aim_pitch(self):
         for side in (-1,1):
             for degrees in (-90,-60,-30,0,30,60,90):

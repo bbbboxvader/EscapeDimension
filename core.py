@@ -7,7 +7,8 @@ from math import hypot, ceil, sin, cos, atan2, pi
 import json
 from pathlib import Path
 from visuals import (KNIFE_FRAME_ENDS, KNIFE_IMPACT_TIME, direction_index,
-                     torso_angle, deform_upper_point)
+                     torso_angle, deform_upper_point, PATIENT_EYE_HEIGHT,
+                     PATIENT_SIDE_DEAD_ZONE, patient_look_target, ease_patient_look)
 from navigation import Navigator
 from hazards import GravityLock, LaserBeam, ObservationWindow, Seam
 from space import turn_point,turn_box,gravity_frame
@@ -250,6 +251,7 @@ class Game:
         self.time_frozen = False
         self.knife_throws = 0
         self.knife_action = None
+        self.player_look_pitch = 0.
         self.knife_throw_left = 0.0
         self.melee_left = 0.0
         self.roll_left = self.roll_cooldown = 0.
@@ -477,6 +479,7 @@ class Game:
         self.time_frozen = False
         self.knife_throw_left = self.melee_left = 0.0
         self.knife_action = None
+        self.player_look_pitch = 0.
         self.roll_left = self.roll_cooldown = 0.
         self.roll_direction = (1.,0.)
         self.clear = False
@@ -1426,6 +1429,24 @@ class Game:
         self.tick_world(dt,move,aim)
         self.apply_boss_shift()
 
+    def update_player_look(self, dt, aim):
+        actor=self.player
+        dx=aim[0]-actor.x
+        if self.mode!=2:
+            actor.facing=direction_index(dx,aim[1]-actor.y-24,self.mode)
+            self.player_look_pitch=0.
+            return
+        if abs(dx)>PATIENT_SIDE_DEAD_ZONE:
+            actor.facing=direction_index(dx,0,2)
+        elif actor.facing not in (0,4):
+            actor.facing=4 if actor.facing in (3,5) else 0
+        dy=aim[1]-actor.y-PATIENT_EYE_HEIGHT
+        if self.knife_action:
+            vx,vy=self.knife_action.direction
+            dx,dy=vx*100,vy*100
+        target=patient_look_target(dx,dy)
+        self.player_look_pitch=ease_patient_look(self.player_look_pitch,target,dt)
+
     @gravity_frame
     def tick_world(self, dt, move=(0, 0), aim=(900, 300)):
         dt = clamp(dt, 0, .05)
@@ -1434,7 +1455,6 @@ class Game:
             return
         if self.state != "playing":
             return
-        self.player.facing = direction_index(aim[0]-self.player.x,aim[1]-self.player.y-24,self.mode)
         self.elapsed += dt
         self.hint_left = max(0, self.hint_left-dt)
         self.roll_cooldown=max(0,self.roll_cooldown-dt)
@@ -1455,6 +1475,7 @@ class Game:
         before = self.player.x, self.player.y
         travel=ROLL_SPEED*min(dt,self.roll_left) if rolling else self.speed*dt
         self.move_actor(self.player,mx*travel,my*travel,dt,self.mode==2)
+        self.update_player_look(dt,aim)
         moving = hypot(self.player.x-before[0], self.player.y-before[1]) > .01
         self.time_frozen = self.mode == 4 and not moving
         world_dt = 0.0 if self.time_frozen else dt
