@@ -1,6 +1,29 @@
 """Observation-window objective and telegraphed four-direction laser geometry."""
 from dataclasses import dataclass
 
+
+@dataclass
+class Seam:
+    box: tuple
+    broken: bool = False
+
+
+@dataclass
+class GravityLock:
+    gate: tuple
+    home: tuple
+    plate: tuple
+    travel: float = 0.0
+    speed: float = 0.0
+    return_at: float = 0.0
+    return_from: float = 0.0
+    opened: bool = False
+    passed: bool = False
+
+    @property
+    def weight(self):
+        return tuple(start + (end-start)*self.travel for start, end in zip(self.home, self.plate))
+
 @dataclass
 class ObservationWindow:
     box: tuple

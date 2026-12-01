@@ -27,13 +27,14 @@ def chapter(index):
 try:
     # Isolate the input/kill/unlock path; normal-damage survival is checked separately.
     chapter(5);g=app.game;boss=next(e for e in g.enemies if e.kind=='midboss')
-    g.enemies=[boss];boss.hp=1;g.obstacles=[];g.crates=[]
+    g.enemies=[boss];g.obstacles=[];g.crates=[]
     g.player.x,g.player.y=boss.x-200,boss.y;app.draw()
     app.mouse=app.camera.to_screen(boss.x,boss.y+25)
+    key(p.SDLK_f)
     for _ in range(40):
-        g.tick(.02,aim=app.world_mouse,firing=True)
+        g.tick(.02,aim=app.world_mouse)
         if g.clear:break
-    check('actual_bullet_clear_unlocks_awakening',g.clear and g.awakened)
+    check('actual_knife_clear_unlocks_awakening',g.clear and g.awakened)
     capture('awakening-unlocked')
     key(p.SDLK_4);key(p.SDLK_x)
     check('x_rotates_clockwise_only_in_four_d',g.view_turn==1 and g.mode==4)
@@ -74,7 +75,7 @@ try:
         g.tick(.02)
         if g.command_window.hp<36:break
     check('two_d_gravity_counter_bomb_hits_glass',g.command_window.hp==30)
-    check('counter_bomb_does_not_consume_ammo',g.total_ammo==42)
+    check('counter_bomb_preserves_knife',g.knife_owned)
     capture('gravity-bomb-glass-hit')
     # Verify drawing is read-only in the fully rotated scene.
     before=(g.player.x,g.player.y,tuple(g.obstacles),g.command_window.box,g.view_turn)

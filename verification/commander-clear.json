@@ -1,8 +1,8 @@
 {
   "state": "won",
   "window_hp": 0,
-  "seconds": 13.9,
-  "shots": 36,
+  "seconds": 4.05,
+  "knife_throws": 6,
   "deaths": 0,
   "sides_seen": [
     "bottom",
@@ -10,7 +10,8 @@
     "right",
     "top"
   ],
-  "bombs_seen_at_once": 2,
+  "bombs_seen_at_once": 1,
   "age": 20,
-  "controls": "Normal movement, firing and reload; no invulnerability or damage overrides."
+  "remaining_hp": 3,
+  "controls": "Normal movement, throws and pickup; no invulnerability or damage overrides."
 }

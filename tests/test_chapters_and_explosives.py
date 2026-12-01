@@ -8,7 +8,7 @@ from core import Game,Actor,Crate,Bullet,Grenade,BOSS_KINDS,LEFT,RIGHT,BOTTOM,TO
 from camera import Camera
 
 def arena():
-    g=Game();g.start();g.obstacles=[];g.crates=[];g.ammo_pickups=[]
+    g=Game();g.start();g.obstacles=[];g.crates=[];g.supplies=[];g.seams=[]
     g.enemies=[Actor(1100,500,'sentry',timer=100)]
     g.grace=100;g.set_mode(3)
     return g
@@ -21,7 +21,10 @@ class CampaignTests(unittest.TestCase):
         bosses=[]
         for i in range(12):
             g.room_index=i;g.load_room()
-            self.assertGreaterEqual(g.right-g.left,2*(RIGHT-LEFT))
+            if i==5:
+                self.assertEqual(g.right-g.left,g.top-g.bottom)
+            else:
+                self.assertGreaterEqual(g.right-g.left,2*(RIGHT-LEFT))
             self.assertGreaterEqual(g.top-g.bottom,2*(TOP-BOTTOM))
             for e in g.enemies:
                 if e.kind in BOSS_KINDS:bosses.append((i+1,e.kind,e.hp))
@@ -127,11 +130,11 @@ class ExplosiveTests(unittest.TestCase):
         self.assertTrue(owner.alive);self.assertFalse(victim.alive)
 
     def test_grenadier_telegraphs_before_launch(self):
-        g=arena();g.grace=0;e=Actor(700,300,'grenadier',timer=1.05)
+        g=arena();g.grace=0;e=Actor(700,300,'grenadier',timer=.35,facing=4)
         g.enemies=[e];g.player=Actor(300,300)
         g.update_enemies(.05)
         self.assertTrue(e.winding);self.assertFalse(g.grenades)
-        e.timer=.01;g.update_enemies(.02)
+        e.grenade_left=.01;g.update_enemies(.02)
         self.assertEqual(len(g.grenades),1);self.assertIn('grenade',g.events)
 
     def test_grenade_can_fly_beyond_original_screen_bounds(self):
@@ -141,22 +144,16 @@ class ExplosiveTests(unittest.TestCase):
         self.assertGreater(g.grenades[0].x,2000)
         self.assertEqual(g.grenades[0].y,900)
 
-    def test_unprotected_player_is_killed_inside_actual_blast_radius(self):
+    def test_unprotected_player_loses_one_hp_inside_actual_blast_radius(self):
         g=arena();g.grace=0;g.player=Actor(500,300)
         g.explode(Grenade(550,320,0,0))
-        self.assertEqual(g.state,'dead');self.assertFalse(g.player.alive)
+        self.assertEqual(g.state,'playing');self.assertEqual(g.player.hp,2)
 
 class BossTests(unittest.TestCase):
     def test_rewind_rejects_overlap_with_large_boss_upper_body(self):
         g=arena();g.enemies=[Actor(800,300,'finalboss')]
         self.assertFalse(g.safe_position(845,370))
         self.assertTrue(g.safe_position(900,370))
-
-    def test_regular_bullet_damages_boss_without_one_shot_kill(self):
-        g=arena();boss=Actor(800,300,'midboss');g.enemies=[boss]
-        g.bullets=[Bullet(750,330,1000,0,'player')]
-        g.update_bullets(.05)
-        self.assertTrue(boss.alive);self.assertEqual(boss.hp,17)
 
     def test_same_falling_crate_cannot_damage_boss_every_frame(self):
         g=arena();boss=Actor(800,176,'midboss');g.enemies=[boss]
@@ -167,7 +164,7 @@ class BossTests(unittest.TestCase):
 
     def test_elite_machinegun_bursts_get_longer_at_half_health(self):
         for hp,expected in [(18,12),(9,18)]:
-            g=arena();g.grace=0;e=Actor(800,300,'midboss');g.enemies=[e]
+            g=arena();g.grace=0;e=Actor(800,300,'midboss',sees_player=True);g.enemies=[e]
             g.player=Actor(400,300);e.hp=hp;e.timer=0;e.aim_x,e.aim_y=400,324
             for _ in range(80):g.update_boss(e,.02,400)
             self.assertEqual(len(g.bullets),expected)

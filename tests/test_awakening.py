@@ -9,7 +9,7 @@ from space import turn_point,turn_box
 
 def arena(chapter=0):
     g=Game();g.start();g.room_index=chapter;g.load_room()
-    g.obstacles=[];g.crates=[];g.ammo_pickups=[];g.grace=100
+    g.obstacles=[];g.crates=[];g.supplies=[];g.seams=[];g.grace=100
     if chapter!=11:g.enemies=[Actor(1500,500,'sentry',timer=100)]
     g.player.x,g.player.y=(2544,300) if chapter==11 else (650,300)
     return g
@@ -127,10 +127,11 @@ class AwakeningTests(unittest.TestCase):
         for _ in range(6):g.tick(.02,(1,0))
         self.assertEqual(g.obstacles,before);self.assertEqual(g.room,room)
 
-    def test_swept_bullet_and_world_aim_match_after_rotation(self):
+    def test_swept_knife_and_world_aim_match_after_rotation(self):
         g=arena(6);g.set_mode(4);g.rotate_view(1);g.set_mode(3)
         g.enemies=[Actor(650,550,'sentry',timer=100,body_turn=1)]
-        for _ in range(30):g.tick(.02,aim=(650,550),firing=True)
+        g.throw_knife((650,550))
+        for _ in range(30):g.tick(.02,aim=(650,550))
         self.assertFalse(g.enemies[0].alive)
 
 

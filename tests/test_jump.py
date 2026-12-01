@@ -6,7 +6,7 @@ from core import Game, Actor, Crate, BOTTOM, TOP, PLAYER_HALF, JUMP_SPEED
 
 
 def arena():
-    game=Game();game.start();game.crates=[];game.obstacles=[];game.ammo_pickups=[]
+    game=Game();game.start();game.crates=[];game.obstacles=[];game.supplies=[];game.seams=[]
     game.enemies=[Actor(1100,176,'sentry',timer=100)]
     game.grace=100
     return game

@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from visuals import direction_index, torso_angle, deform_upper_point
 from navigation import Navigator
-from hazards import ObservationWindow,LaserBeam
+from hazards import GravityLock, LaserBeam, ObservationWindow, Seam
 from space import turn_point,turn_box,gravity_frame
 
 WIDTH, HEIGHT = 1280, 800
@@ -18,12 +18,16 @@ JUMP_HEIGHT = 50.0
 JUMP_SPEED = (2*GRAVITY*JUMP_HEIGHT)**.5
 ENEMY_JUMP_SPEED = 420.0
 PLAYER_HALF = 22.0
-MAGAZINE_SIZE = 6
-MAX_AMMO = 42
-RELOAD_DURATION = 1.25
+PLAYER_HP = 3
+ENEMY_MAGAZINE = 36
+ENEMY_RELOAD_TIME = 2.0
+GUARD_SIGHT = 540.0
+SIGHT_HALF_ANGLE = pi/7
+MAX_GRENADES = 4
+BOSS_SHIFT_COOLDOWN = 7.0
+KNIFE_THROW_COOLDOWN = .8
 DEATH_DURATION = .8
 ENEMY_BULLET_SPEED = 320.0
-KNIFE_SPEED = 420.0
 BLAST_RADIUS = 148.0
 MIN_LETHAL_FALL = 80.0
 BOSS_KINDS = ('midboss', 'finalboss')
@@ -87,10 +91,17 @@ class Actor:
     burst_delay: float = 0.0
     burst_angle: float = 0.0
     body_turn: int = 0
+    look_angle: float | None = None
+    ammo: int = ENEMY_MAGAZINE
+    reload_left: float = 0.0
+    grenade_left: float = 1.1
+    sees_player: bool = False
 
     def __post_init__(self):
-        if self.kind in BOSS_KINDS and self.max_hp == 1:
-            self.hp = self.max_hp = 18 if self.kind == 'midboss' else 36
+        if self.max_hp == 1:
+            self.hp = self.max_hp = {'player': PLAYER_HP, 'midboss': 18, 'finalboss': 36}.get(self.kind, 2)
+        if self.look_angle is None:
+            self.look_angle = self.facing*pi/4
 
     @property
     def half_width(self):
@@ -130,6 +141,7 @@ class ThrownKnife:
     vy: float = 0.0
     fall_distance: float = 0.0
     hit_actors: set = field(default_factory=set)
+    direct: bool = False
 
     @property
     def box(self):return self.x-9,self.y-9,self.x+9,self.y+9
@@ -208,9 +220,16 @@ class Game:
         self.laser_clock = 1.0
         self.laser_cycle = 0
         self.obstacles = []
+        self.seams = []
+        self.gravity_lock = None
+        self.boss_shift_left = BOSS_SHIFT_COOLDOWN
+        self.boss_shift = None
+        self.pending_shift = None
+        self.shift_warning = 0.
         self.reinforced = set()
         self.destroyed_cover = 0
-        self.ammo_pickups = []
+        self.supplies = []
+        self.grenade_stock = self.entry_grenades = 0
         self.effects = []
         self.events = []
         self.history = deque()
@@ -218,11 +237,9 @@ class Game:
         self.world_time = 0.0
         self.time_left = 0.0
         self.time_frozen = False
-        self.magazine = MAGAZINE_SIZE
-        self.reserve = MAX_AMMO-MAGAZINE_SIZE
-        self.reload_left = 0.0
-        self.shot_cooldown = 0.0
-        self.shots = 0
+        self.knife_throws = 0
+        self.knife_throw_left = 0.0
+        self.melee_left = 0.0
         self.kills = 0
         self.total_deaths = 0
         self.streak = 0
@@ -231,7 +248,6 @@ class Game:
         self.hint = ""
         self.hint_left = 0.0
         self.last_age_cost = 0
-        self.entry_ammo = (MAGAZINE_SIZE, MAX_AMMO-MAGAZINE_SIZE)
         self.grace = 0.0
         self._nav_signature = None
         self._navigator = None
@@ -267,6 +283,8 @@ class Game:
         for a in [self.player]+self.enemies:
             a.x,a.y=point(a.x,a.y);a.aim_x,a.aim_y=point(a.aim_x,a.aim_y)
             a.facing=(a.facing-2*turns)%8;a.body_turn=(a.body_turn-turns)%4
+            a.look_angle-=turns*pi/2
+            a.burst_angle-=turns*pi/2
             a.route=[point(*p) for p in a.route]
         for collection in (self.crates,self.knives,self.bullets,self.grenades,self.fragments):
             for obj in collection:
@@ -274,7 +292,14 @@ class Game:
         for b in self.blasts:b.x,b.y=point(b.x,b.y)
         self.obstacles=[turn_box(r,turns) for r in self.obstacles]
         self.reinforced={turn_box(r,turns) for r in self.reinforced}
-        self.ammo_pickups=[list(point(*p)) for p in self.ammo_pickups]
+        self.supplies=[point(*p) for p in self.supplies]
+        for seam in self.seams:
+            seam.box=turn_box(seam.box,turns)
+        if self.gravity_lock:
+            lock=self.gravity_lock
+            lock.gate=turn_box(lock.gate,turns)
+            lock.home=point(*lock.home)
+            lock.plate=point(*lock.plate)
         self.effects=[[*point(x,y),life,kind] for x,y,life,kind in self.effects]
         self.history=deque((t,*point(x,y)) for t,x,y in self.history)
         if self.command_window:self.command_window.box=turn_box(self.command_window.box,turns)
@@ -290,7 +315,11 @@ class Game:
         if self.state!='playing' or self.mode!=4:return False
         if not self.awakened:
             self.message('6챕터를 클리어하면 공간 회전이 각성합니다');return False
-        step=1 if step>0 else -1
+        self.turn_room(1 if step>0 else -1)
+        self.message(f'각성 회전 {self.view_turn*90}° / 2D로 바꾸면 화면 아래로 낙하',3)
+        return True
+
+    def turn_room(self, step):
         self.view_turn=(self.view_turn+step)%4
         for actor in [self.player]+self.enemies:actor.body_turn=self.view_turn
         for bomb in self.grenades:
@@ -300,14 +329,12 @@ class Game:
         for obj in self.crates+self.knives:obj.fall_distance=0
         self.stabilize_rotation()
         self.events.append('switch')
-        self.message(f'각성 회전 {self.view_turn*90}° / 2D로 바꾸면 화면 아래로 낙하',3)
-        return True
 
     @gravity_frame
     def stabilize_rotation(self):
         for actor in [self.player]+[e for e in self.enemies if e.kind!='finalboss']:
             self.move_actor(actor,0,0,0)
-            for box in self.solids():
+            for box in self.movement_solids():
                 if self.overlap(actor.box,box):
                     choices=[(abs(actor.box[2]-box[0]),box[0]-actor.half_width,actor.y),
                              (abs(box[2]-actor.box[0]),box[2]+actor.half_width,actor.y),
@@ -327,10 +354,6 @@ class Game:
     @property
     def held(self):
         return next((c for c in self.crates if c.held), None)
-
-    @property
-    def total_ammo(self):
-        return self.magazine+self.reserve
 
     @property
     def death_finished(self):
@@ -388,8 +411,8 @@ class Game:
     def start(self):
         self.age, self.room_index, self.mode = 20, 0, 2
         self.awakened=False;self.knife_owned=True
-        self.magazine, self.reserve = MAGAZINE_SIZE, MAX_AMMO-MAGAZINE_SIZE
-        self.shots = self.kills = self.total_deaths = self.streak = 0
+        self.grenade_stock = 0
+        self.knife_throws = self.kills = self.total_deaths = self.streak = 0
         self.elapsed = 0.0
         self.load_room()
 
@@ -405,7 +428,13 @@ class Game:
         self.crates = [Crate(float(x), float(y)) for x, y in self.room["crates"]]
         self.obstacles = [tuple(o) for o in self.room.get("obstacles", [])]
         self.reinforced = {tuple(o) for o in self.room.get('reinforced', [])}
-        self.ammo_pickups = [list(p) for p in self.room.get("ammo", [])]
+        self.supplies = [tuple(p) for p in self.room.get("supplies", [])]
+        self.seams = [Seam(tuple(r)) for r in self.room.get("seams", [])]
+        mechanism = self.room.get("gravity_lock")
+        self.gravity_lock = GravityLock(*(tuple(mechanism[k]) for k in ("gate", "home", "plate"))) if mechanism else None
+        self.boss_shift_left = BOSS_SHIFT_COOLDOWN
+        self.boss_shift = self.pending_shift = None
+        self.shift_warning = 0.
         spec=self.room.get('command_window')
         self.command_window=ObservationWindow(tuple(spec['box']),spec.get('hp',36),spec.get('hp',36)) if spec else None
         self._combat_bounds=tuple(self.room['arena'][:3])+ (min(self.room['arena'][3],self.command_window.box[1]),) if spec else None
@@ -430,16 +459,16 @@ class Game:
         self.world_time = 0.0
         self.time_left = 0.0
         self.time_frozen = False
-        self.reload_left = self.shot_cooldown = 0.0
+        self.knife_throw_left = self.melee_left = 0.0
         self.clear = False
         self.grace = 1.2
         self._nav_signature = None
         self._nav_cache = {}
         if retry:
-            self.magazine, self.reserve = self.entry_ammo
+            self.grenade_stock = self.entry_grenades
             self.knife_owned=self.entry_knife
         else:
-            self.entry_ammo = self.magazine, self.reserve
+            self.entry_grenades = self.grenade_stock
             self.entry_knife=self.knife_owned
         if not self.knife_owned:self.knives=[ThrownKnife(self.player.x+45,self.player.y)]
         self.history.append((0.0, self.player.x, self.player.y))
@@ -471,7 +500,7 @@ class Game:
             x1,y1,x2,y2 = actor.box
             if x1 < self.left or x2 > self.right or y1 < self.bottom-.5 or y2 > self.top:
                 errors.append(f"{label} outside room")
-            if any(self.overlap(actor.box, rect) for rect in self.solids()):
+            if any(self.overlap(actor.box, rect) for rect in self.movement_solids()):
                 errors.append(f"{label} overlaps cover")
             if any(self.overlap(actor.box, other.box) for other in actors[:index]):
                 errors.append(f"{label} overlaps another actor")
@@ -484,7 +513,7 @@ class Game:
         return errors
 
     def next_room(self):
-        if not self.clear or self.state != "playing":
+        if not self.clear or self.state != "playing" or (self.gravity_lock and not self.gravity_lock.passed):
             return False
         if self.mode == 4:
             self.leave_time()
@@ -515,6 +544,7 @@ class Game:
             cost += 1
         self.streak += 1
         self.total_deaths += 1
+        self.player.hp = 0
         self.player.alive = False
         self.player.moving = False
         self.player.death_elapsed = 0.0
@@ -522,6 +552,16 @@ class Game:
         self.state = "dead"
         self.age_up(cost)
         self.events.append("death")
+
+    def hurt_player(self):
+        if self.state != "playing" or self.grace > 0 or self.player.hurt_left > 0:
+            return False
+        self.player.hp -= 1
+        self.player.hurt_left = .65
+        self.events.append("hit")
+        if self.player.hp == 0:
+            self.die()
+        return True
 
     def retry(self):
         if self.state == "dead":
@@ -533,6 +573,13 @@ class Game:
         if self.state != "playing" or mode not in (2, 3, 4) or mode == self.mode:
             return False
         old_mode = self.mode
+        if old_mode == 2 and mode != 2:
+            hazards = [seam.box for seam in self.seams]
+            if self.gravity_lock:
+                hazards.append(self.gravity_lock.gate)
+            if any(self.overlap(self.player.box, box) for box in hazards):
+                self.message('경계에서 벗어난 뒤 차원을 전환하세요')
+                return False
         if self.mode == 4:
             self.leave_time()
             if self.state != "playing":
@@ -540,6 +587,21 @@ class Game:
         self.mode = mode
         for actor in [self.player]+self.enemies:actor.body_turn=self.view_turn
         for obj in self.crates+self.knives:obj.fall_distance=0
+        if self.gravity_lock:
+            lock = self.gravity_lock
+            lock.speed = 0
+            if old_mode == 2:
+                lock.opened = False
+                lock.return_at, lock.return_from = 0., lock.travel
+                for enemy in self.enemies:
+                    if enemy.alive and self.overlap(enemy.box,lock.gate):
+                        left,_,right,_=lock.gate
+                        enemy.x=left-enemy.half_width if enemy.x<(left+right)/2 else right+enemy.half_width
+        if old_mode != 2 and mode == 2:
+            for knife in self.knives:
+                knife.direct = False
+                knife.vx = knife.vy = 0
+                knife.hit_actors.clear()
         for actor in self.enemies:
             actor.route.clear()
             actor.nav_left = 0
@@ -576,9 +638,7 @@ class Game:
         if not left+16 <= x <= right-16 or not bottom+PLAYER_HALF <= y <= top-48:
             return False
         box = (x-14, y-21, x+14, y+47)
-        if any(self.overlap(box, r) for r in self.obstacles):
-            return False
-        if any(not c.held and self.overlap(box, c.box) for c in self.crates):
+        if any(self.overlap(box, r) for r in self.movement_solids()):
             return False
         if any(laser.active and self.overlap(box,laser.box) for laser in self.lasers):return False
         return not any(e.alive and (self.overlap(box,e.box) or hypot(x-e.x,y-e.y)<38) for e in self.enemies)
@@ -630,6 +690,15 @@ class Game:
         if not self.knife_owned and nearby_knives:
             self.knives.remove(min(nearby_knives,key=lambda k:hypot(k.x-self.player.x,k.y-self.player.y)))
             self.knife_owned=True;self.events.append('pickup');self.message('칼 회수 / F 투척');return True
+        if self.grenade_stock < MAX_GRENADES:
+            for supply in self.supplies:
+                if hypot(supply[0]-self.player.x,supply[1]-self.player.y)<100 and not self.blocked(
+                        self.player.x,self.player.y+20,*supply):
+                    self.supplies.remove(supply)
+                    self.grenade_stock = min(MAX_GRENADES, self.grenade_stock+2)
+                    self.events.append('pickup')
+                    self.message('수류탄 보급 / G 투척')
+                    return True
         if self.held:
             self.message("Q로 물체를 던질 수 있습니다")
             return False
@@ -660,36 +729,51 @@ class Game:
 
     @gravity_frame
     def throw_knife(self,aim):
-        if self.state!='playing' or not self.knife_owned:return False
-        dx,dy=self.aim_direction(aim)
-        self.knives.append(ThrownKnife(clamp(self.player.x+dx*35,self.left+10,self.right-10),
-                           clamp(self.player.y+24+dy*35,self.bottom+10,self.top-10),dx*530,dy*530))
-        self.knife_owned=False;self.events.append('throw')
-        self.message('칼 투척 / 2D에서 80px 이상 낙하해야 피해 / E 회수',3)
+        if self.state!='playing' or not self.knife_owned or self.knife_throw_left>0:
+            return False
+        x,y=self.player.x,self.player.y+24
+        dx,dy=unit(aim[0]-x,aim[1]-y)
+        self.knives.append(ThrownKnife(x,y,dx*960,dy*960,direct=True))
+        self.knife_throws += 1
+        self.knife_throw_left = KNIFE_THROW_COOLDOWN
+        self.knife_owned=False
+        self.events.append('throw')
         return True
 
-    def reload(self):
-        if self.state == "playing" and self.magazine < MAGAZINE_SIZE and self.reserve and self.reload_left <= 0:
-            self.reload_left = RELOAD_DURATION
-            self.events.append("reload")
-            return True
-        return False
+    @gravity_frame
+    def place_knife(self, aim):
+        if self.state!='playing' or self.mode!=3 or not self.knife_owned:
+            return False
+        x,y=self.player.x,self.player.y+24
+        target=(clamp(aim[0],self.left+10,self.right-10),clamp(aim[1],self.bottom+10,self.top-10))
+        if hypot(target[0]-x,target[1]-y)>185 or self.blocked(x,y,*target):
+            self.message('가까운 빈 곳을 조준해 C로 칼을 놓으세요')
+            return False
+        if any(self.overlap((target[0]-9,target[1]-9,target[0]+9,target[1]+9), r) for r in self.solids()):
+            return False
+        self.knives.append(ThrownKnife(*target))
+        self.knife_owned=False
+        self.message('칼 배치 / 2D로 전환해 낙하')
+        return True
 
     @gravity_frame
-    def shoot(self, aim):
-        if self.state != "playing" or self.reload_left > 0 or self.shot_cooldown > 0:
+    def melee(self, aim):
+        if self.state!='playing' or not self.knife_owned or self.melee_left>0:
             return False
-        if self.magazine <= 0:
-            self.message("탄창이 비었습니다. R로 장전하세요", 1.0)
+        x,y=self.player.x,self.player.y+24
+        dx,dy=unit(aim[0]-x,aim[1]-y)
+        end=(x+dx*76,y+dy*76)
+        self.knife_contact(x,y,*end)
+        self.effects.append([*end,.22,'slash'])
+        self.melee_left=.38
+        return True
+
+    @gravity_frame
+    def throw_grenade(self, aim):
+        if self.state!='playing' or not self.grenade_stock:
             return False
-        muzzle_x,muzzle_y = self.muzzle_position(aim)
-        dx, dy = self.aim_direction(aim)
-        self.player.facing = direction_index(aim[0]-self.player.x,aim[1]-self.player.y-24,self.mode)
-        self.bullets.append(Bullet(muzzle_x,muzzle_y,dx*850,dy*850,"player"))
-        self.shot_cooldown, self.magazine = .22, self.magazine-1
-        self.shots += 1
-        self.events.append("shot")
-        self.effects.append([muzzle_x+dx*4,muzzle_y+dy*4,.1,"flash"])
+        self.grenade_stock -= 1
+        self.launch_grenade(self.player, aim)
         return True
 
     @staticmethod
@@ -697,14 +781,21 @@ class Game:
         return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
 
     def solids(self, skip=None):
-        return self.obstacles + [c.box for c in self.crates if not c.held and c is not skip]
+        walls = [seam.box for seam in self.seams if not seam.broken] if self.mode==2 else []
+        if self.gravity_lock and not self.gravity_lock.opened:
+            walls.append(self.gravity_lock.gate)
+        return self.obstacles + walls + [c.box for c in self.crates if not c.held and c is not skip]
+
+    def movement_solids(self):
+        pits = [seam.box for seam in self.seams] if self.mode!=2 else []
+        return self.solids() + pits
 
     def move_actor(self, actor, dx, dy, dt, gravity=False):
         before_x,before_y = actor.x,actor.y
         left,bottom,right,top=self.movement_bounds(actor)
         actor.x += dx
         actor.x = clamp(actor.x, left+actor.half_width+1, right-actor.half_width-1)
-        for box in self.solids():
+        for box in self.movement_solids():
             if self.overlap(actor.box, box):
                 if dx > 0: actor.x = box[0]-actor.half_width
                 elif dx < 0: actor.x = box[2]+actor.half_width
@@ -715,7 +806,7 @@ class Game:
         actor.y = clamp(actor.y+dy, bottom+PLAYER_HALF, top-actor.head_height)
         if actor.y in (bottom+PLAYER_HALF, top-actor.head_height):
             actor.vy = 0
-        for box in self.solids():
+        for box in self.movement_solids():
             if self.overlap(actor.box, box):
                 if dy < 0 and (not gravity or old_y-PLAYER_HALF >= box[3]-.5):
                     actor.y, actor.vy = box[3]+PLAYER_HALF, 0
@@ -728,11 +819,60 @@ class Game:
         if actor.moving:
             actor.walk_distance += distance
 
+    def break_seam(self, seam, x, y):
+        if self.mode!=2 or seam.broken:
+            return
+        seam.broken=True
+        self.destroyed_cover+=1
+        for index in range(7):
+            angle=index*2.4
+            self.fragments.append(Fragment(x,y,cos(angle)*150,sin(angle)*110+70))
+        self.events.append('glass_break')
+
+    def knife_contact(self, x, y, nx, ny):
+        """Resolve the first swept contact for both direct attacks."""
+        targets = [(r,None) for r in self.solids()]
+        if self.mode==2:
+            targets += [(s.box,s) for s in self.seams if not s.broken]
+        window=self.command_window
+        if window and window.hp>0:
+            targets.append((window.box,window))
+        targets += [(enemy.box,enemy) for enemy in self.enemies
+                    if enemy.alive and not (enemy.kind=='finalboss' and window)]
+        best,hit=2.,None
+        for box,target in targets:
+            contact=segment_box(x,y,nx,ny,box,2)
+            if contact is not None and (contact<best or (contact==best and isinstance(target,Seam))):
+                best,hit=contact,target
+        if best<=1:
+            impact=(x+(nx-x)*best,y+(ny-y)*best)
+            if isinstance(hit,Actor):
+                self.kill(hit)
+            elif isinstance(hit,Seam):
+                self.break_seam(hit,*impact)
+            elif hit is not None:
+                self.damage_window(6,impact)
+        return best
+
     def update_crates(self, dt):
-        """Crates and the single knife hurt only after real gravity-driven travel."""
+        """Resolve the reusable knife and gravity-driven impacts."""
         for c in self.crates+self.knives:
             knife=isinstance(c,ThrownKnife)
             half=9 if knife else 23
+            if knife and c.direct:
+                step_x,step_y=c.vx*dt,c.vy*dt
+                nx=clamp(c.x+step_x,self.left+half,self.right-half)
+                ny=clamp(c.y+step_y,self.bottom+half,self.top-half)
+                contact=self.knife_contact(c.x,c.y,nx,ny)
+                if contact<=1:
+                    backoff=8/max(8,hypot(nx-c.x,ny-c.y))
+                    nx=c.x+(nx-c.x)*max(0,contact-backoff)
+                    ny=c.y+(ny-c.y)*max(0,contact-backoff)
+                if contact<=1 or nx!=c.x+step_x or ny!=c.y+step_y:
+                    c.direct=False
+                    c.vx=c.vy=0
+                c.x,c.y=nx,ny
+                continue
             if not knife and c.held:
                 c.x,c.y=self.player.x,min(self.top-half,self.player.y+49)
                 c.fall_distance=0
@@ -752,8 +892,12 @@ class Game:
                     if enemy.alive and t is not None and t<=solid_t and id(enemy) not in c.hit_actors:
                         c.hit_actors.add(id(enemy))
                         distance_at_contact=previous_fall+max(0,old_y-c.y)*t
-                        if distance_at_contact>=MIN_LETHAL_FALL:
-                            self.damage_enemy(enemy,6 if enemy.kind in BOSS_KINDS else 1)
+                        if distance_at_contact>=MIN_LETHAL_FALL or (knife and c.vy < -35):
+                            if knife and distance_at_contact>=MIN_LETHAL_FALL and enemy.kind!='finalboss':
+                                self.kill(enemy)
+                            else:
+                                amount = (6 if enemy.kind in BOSS_KINDS else enemy.max_hp) if not knife else 1
+                                self.damage_enemy(enemy,amount)
                             self.effects.append([c.x,c.y,.3,'slash' if knife else 'hit'])
             landed=False
             if c.y<self.bottom+half:
@@ -866,7 +1010,7 @@ class Game:
             was_active=laser.active
             laser.age+=dt
             if laser.active and not was_active:self.events.append('laser_fire')
-            if self.grace<=0 and laser.active and self.overlap(self.player.box,laser.box):self.die()
+            if laser.active and self.overlap(self.player.box,laser.box):self.hurt_player()
         self.lasers=[laser for laser in self.lasers if not laser.finished]
 
     @staticmethod
@@ -878,6 +1022,9 @@ class Game:
         x,y,radius = grenade.x,grenade.y,grenade.radius
         if grenade.redirected and self.command_window and self.distance_to_rect(x,y,self.command_window.box)<=radius*.7:
             self.damage_window(6,(x,y))
+        for seam in self.seams:
+            if self.distance_to_rect(x,y,seam.box)<=radius:
+                self.break_seam(seam,clamp(x,seam.box[0],seam.box[2]),clamp(y,seam.box[1],seam.box[3]))
         removed=[r for r in self.obstacles if r not in self.reinforced
                  and self.distance_to_rect(x,y,r)<=radius]
         self.obstacles=[r for r in self.obstacles if r not in removed]
@@ -897,15 +1044,15 @@ class Game:
         # The owner is immune to its own blast; other enemies can be caught in it.
         for enemy in self.enemies:
             if enemy.alive and enemy is not grenade.source and self.distance_to_rect(x,y,enemy.box)<=radius*.7:
-                self.damage_enemy(enemy,4 if enemy.kind in BOSS_KINDS else 1)
-        if self.grace<=0 and self.distance_to_rect(x,y,self.player.box)<=radius*.7:
-            self.die()
+                self.damage_enemy(enemy,4 if enemy.kind in BOSS_KINDS else enemy.max_hp)
+        if self.distance_to_rect(x,y,self.player.box)<=radius*.7:
+            self.hurt_player()
         self.blasts.append(Blast(x,y,radius))
         self.events.append('explosion')
 
     def launch_grenade(self, enemy, target=None):
         tx,ty=target or (enemy.aim_x,enemy.aim_y)
-        sx,sy=self.muzzle_position((tx,ty),enemy)
+        sx,sy=(enemy.x,enemy.y+24) if enemy is self.player else self.muzzle_position((tx,ty),enemy)
         flight=clamp(hypot(tx-sx,ty-sy)/470,.55,1.3)
         vx,vy=(tx-sx)/flight,(ty-sy)/flight
         if self.mode==2:vy+=.5*GRAVITY*.75*flight
@@ -975,7 +1122,7 @@ class Game:
             dx=clamp(target_x-enemy.x,-speed*dt,speed*dt)
             self.move_actor(enemy,dx,0,dt,True)
         else:
-            solids=self.solids()
+            solids=self.movement_solids()
             signature=tuple(tuple(round(v,1) for v in rect) for rect in solids)
             if signature!=self._nav_signature:
                 self._nav_signature=signature
@@ -1004,83 +1151,127 @@ class Game:
         if enemy.moving and enemy.kind in ('hunter','knife'):
             enemy.facing=direction_index(enemy.x-before[0],enemy.y-before[1],self.mode)
 
+    def guard_sees_player(self, enemy):
+        dx,dy=self.player.x-enemy.x,self.player.y-enemy.y
+        a=enemy.look_angle
+        depth=dx*cos(a)+dy*sin(a)
+        side=-dx*sin(a)+dy*cos(a)
+        return (0<depth<=GUARD_SIGHT*cos(SIGHT_HALF_ANGLE)
+                and abs(side)<=depth*sin(SIGHT_HALF_ANGLE)/cos(SIGHT_HALF_ANGLE)
+                and not self.blocked(enemy.x,enemy.y+24,self.player.x,self.player.y+24))
+
+    def vision_polygon(self, enemy):
+        """Triangular sight footprint, clipped by the same cover as detection."""
+        ox,oy=turn_point(0,24,-enemy.body_turn)
+        x,y=enemy.x+ox,enemy.y+oy
+        points=[(x,y)]
+        for i in range(19):
+            offset=(i/9-1)*SIGHT_HALF_ANGLE
+            angle=enemy.look_angle+offset
+            length=GUARD_SIGHT*cos(SIGHT_HALF_ANGLE)/cos(offset)
+            dx,dy=cos(angle)*length,sin(angle)*length
+            end=min((t for r in self.solids()
+                     if (t:=segment_box(x,y,x+dx,y+dy,r)) is not None),default=1.)
+            if abs(dx)>.001:
+                end=min(end,((self.right if dx>0 else self.left)-x)/dx)
+            if abs(dy)>.001:
+                end=min(end,((self.top if dy>0 else self.bottom)-y)/dy)
+            points.append((x+dx*end,y+dy*end))
+        return points
+
     def update_enemies(self, dt):
         for e in self.enemies:
-            if not e.alive:
+            if not e.alive or (e.kind=='finalboss' and self.command_window):
                 continue
-            if e.kind=='finalboss' and self.command_window:continue
             e.hurt_left=max(0,e.hurt_left-dt)
-            dx, dy = unit(self.player.x-e.x, self.player.y-e.y)
-            e.facing = direction_index(dx,dy,self.mode)
-            distance=hypot(self.player.x-e.x,self.player.y-e.y)
-            if not e.alerted:
-                e.alerted=distance < (960 if e.kind in BOSS_KINDS else 820)
-                if not e.alerted:
-                    self.move_actor(e,0,0,dt,self.mode==2)
-                    continue
-            if e.kind in BOSS_KINDS:
+            if e.reload_left>0:
+                e.reload_left=max(0,e.reload_left-dt)
+                if e.reload_left==0:
+                    e.ammo=ENEMY_MAGAZINE
+            e.sees_player=self.guard_sees_player(e)
+            if self.grace>0:
+                self.move_actor(e,0,0,dt,self.mode==2)
+                continue
+            dx,dy=self.player.x-e.x,self.player.y-e.y
+            distance=hypot(dx,dy)
+            e.alerted=e.alerted or e.sees_player
+            if e.kind=='midboss':
+                self.update_boss_shift(e,dt,dx,dy)
                 self.update_boss(e,dt,distance)
-                if self.grace<=0 and self.overlap(self.player.box,e.box):self.die()
-                if self.state!='playing':return
                 continue
-            if e.kind=='grenadier':
-                self.update_grenadier(e,dt,distance)
-                if self.grace<=0 and self.overlap(self.player.box,e.box):self.die()
-                if self.state!='playing':return
-                continue
-            sight=not self.blocked(e.x,e.y+24,self.player.x,self.player.y+24)
-            pursuing=e.kind in ('hunter','knife') or not sight or distance>480
-            if self.grace<=0 and pursuing:
-                speed=(min(560,KNIFE_SPEED+self.room_index*20) if e.kind=='knife'
-                       else 76+self.room_index*8 if e.kind=='hunter' else 110+self.room_index*8)
-                self.chase(e,speed,dt)
+            if e.sees_player:
+                e.look_angle=atan2(dy,dx)
+                e.aim_x,e.aim_y=self.player.x,self.player.y+24
+            elif distance < GUARD_SIGHT*1.6:
+                e.look_angle=(e.look_angle+.72*dt)%(2*pi)
+            e.facing=direction_index(cos(e.look_angle),sin(e.look_angle),self.mode)
+            if e.sees_player and e.kind in ('hunter','knife') and distance>180:
+                self.chase(e,108 if e.kind=='hunter' else 138,dt)
             else:
                 self.move_actor(e,0,0,dt,self.mode==2)
-            if e.kind == 'sentry':
-                if self.grace <= 0 and not self.clear:
-                    e.timer -= dt
-                    if e.timer <= .8 and not e.winding:
-                        e.winding = True
-                    if e.winding and e.timer > .15:
-                        e.aim_x, e.aim_y = self.player.x, self.player.y+24
-                    if e.timer <= 0:
-                        if not self.blocked(e.x, e.y+24, e.aim_x, e.aim_y):
-                            ax, ay = self.aim_direction((e.aim_x,e.aim_y),e)
-                            muzzle_x,muzzle_y=self.muzzle_position((e.aim_x,e.aim_y),e)
-                            speed = min(520,ENEMY_BULLET_SPEED+self.room_index*25)
-                            self.bullets.append(Bullet(muzzle_x,muzzle_y,ax*speed,ay*speed,"enemy",6.0))
-                            self.events.append("enemy_shot")
-                        e.winding = False
-                        e.timer = max(1.65,2.5-self.room_index*.1)
-            if (e.kind=='knife' and self.grace<=0
-                    and hypot(self.player.x-e.x,self.player.y-e.y)<48
-                    and not self.blocked(e.x,e.y+24,self.player.x,self.player.y+24)):
-                self.effects.append([e.x,e.y+20,.22,'slash'])
-                self.die()
-                return
-            if self.grace<=0 and self.overlap(self.player.box,e.box):
-                self.die()
-                return
+            if e.sees_player and e.reload_left==0 and e.ammo and not self.clear:
+                e.timer-=dt
+                e.winding=e.timer<=.38
+                if e.timer<=0:
+                    self.fire_guard(e, e.look_angle, min(520,ENEMY_BULLET_SPEED+self.room_index*25))
+                    e.timer=max(.48,.86-self.room_index*.025)
+                    e.winding=False
+                if e.kind=='grenadier':
+                    e.grenade_left-=dt
+                    if e.grenade_left<=0:
+                        self.launch_grenade(e)
+                        e.grenade_left=4
+            else:
+                if e.winding:
+                    e.timer=max(.38,e.timer)
+                e.winding=False
 
-    def update_grenadier(self, e, dt, distance):
-        if self.grace>0:
-            self.move_actor(e,0,0,dt,self.mode==2)
+    def fire_guard(self, enemy, angle, speed, style='normal'):
+        dx,dy=cos(angle),sin(angle)
+        self.bullets.append(Bullet(enemy.x,enemy.y+24,dx*speed,dy*speed,'enemy',6,style))
+        self.events.append('machinegun' if style=='machinegun' else 'enemy_shot')
+        enemy.ammo-=1
+        if not enemy.ammo:
+            enemy.reload_left=ENEMY_RELOAD_TIME
+            self.events.append('reload')
+
+    def update_boss_shift(self, boss, dt, dx, dy):
+        if self.mode not in (2,3) or hypot(dx,dy)>900 or self.clear:
             return
-        if not e.winding and distance>650:
-            self.chase(e,115,dt)
-        elif not e.winding and distance<230 and self.mode!=2:
-            dx,dy=unit(e.x-self.player.x,e.y-self.player.y)
-            target=(clamp(e.x+dx*200,self.left+18,self.right-18),
-                    clamp(e.y+dy*200,self.bottom+22,self.top-48))
-            self.chase(e,105,dt,target)
-        else:self.move_actor(e,0,0,dt,self.mode==2)
-        e.timer-=dt
-        if e.timer<=1.1:
-            e.winding=True
-            if e.timer>.38:e.aim_x,e.aim_y=self.player.x,self.player.y+20
-        if e.timer<=0:
-            self.launch_grenade(e)
-            e.winding=False;e.timer=3.3
+        if self.boss_shift:
+            self.shift_warning=max(0,self.shift_warning-dt)
+            if self.shift_warning==0:
+                self.pending_shift=self.boss_shift
+                self.boss_shift=None
+                self.boss_shift_left=BOSS_SHIFT_COOLDOWN
+        else:
+            self.boss_shift_left=max(0,self.boss_shift_left-dt)
+            if self.boss_shift_left>0:
+                return
+            cover=self.blocked(boss.x,boss.y+24,self.player.x,self.player.y+24)
+            if self.mode==3 and dy>85:
+                # Bring a player moving above the boss back down to the floor.
+                self.boss_shift=('mode',2)
+            elif self.mode==2 and (cover or abs(dy)>85):
+                # Regain vertical movement when cover cuts off the firing lane.
+                self.boss_shift=('mode',3)
+            else:
+                self.boss_shift=('turn',-1 if dx>0 else 1)
+            self.shift_warning=1.0
+            self.events.append('laser_charge')
+
+    def apply_boss_shift(self):
+        if not self.pending_shift:
+            return
+        action,value=self.pending_shift
+        self.pending_shift=None
+        if self.state!='playing' or not any(e.alive and e.kind=='midboss' for e in self.enemies):
+            return
+        if action=='mode' and self.set_mode(value):
+            self.message(f'중간보스가 {value}D로 전환했습니다')
+        elif action=='turn':
+            self.turn_room(value)
+            self.message(f'중간보스가 방을 회전시켰습니다 / {self.view_turn*90}°')
 
     def update_boss(self, e, dt, distance):
         """Elite soldier: locked aim, short machine-gun burst, then reload."""
@@ -1089,32 +1280,44 @@ class Game:
         if e.phase!=phase:
             e.phase=phase
             self.message('엘리트 기관총 사수 / 연사 강화',3)
-        if self.grace>0:
+        if self.grace>0 or e.reload_left>0:
             self.move_actor(e,0,0,dt,self.mode==2)
             return
         if e.burst_left<=0:
-            if not e.winding and distance>560:self.chase(e,115,dt)
+            blocked=self.blocked(e.x,e.y+24,self.player.x,self.player.y+24)
+            if e.alerted and not e.winding and (distance>450 or (self.mode==3 and blocked)):
+                self.chase(e,115,dt)
             else:self.move_actor(e,0,0,dt,self.mode==2)
+            if not e.sees_player:
+                e.look_angle=(e.look_angle+.85*dt)%(2*pi)
+                e.facing=direction_index(cos(e.look_angle),sin(e.look_angle),self.mode)
+                e.winding=False
+                return
+            e.look_angle=atan2(self.player.y-e.y,self.player.x-e.x)
             e.timer-=dt
             if e.timer<=.95:
                 e.winding=True
                 if e.timer>.3:e.aim_x,e.aim_y=self.player.x,self.player.y+24
             if e.timer>0:return
-            e.burst_total=e.burst_left=12 if phase==1 else 18
+            e.burst_total=e.burst_left=min(e.ammo,12 if phase==1 else 18)
             e.burst_delay=0
             e.burst_angle=atan2(e.aim_y-e.y-24,e.aim_x-e.x)
             e.winding=False
-        else:self.move_actor(e,0,0,dt,self.mode==2)
+        else:
+            self.move_actor(e,0,0,dt,self.mode==2)
+            if not e.sees_player:
+                e.burst_left=0
+                e.timer=.95
+                return
+        e.look_angle=e.burst_angle
         e.facing=direction_index(cos(e.burst_angle),sin(e.burst_angle),self.mode)
         e.burst_delay-=dt
-        while e.burst_left>0 and e.burst_delay<=0:
+        while e.burst_left>0 and e.burst_delay<=0 and e.ammo:
             index=e.burst_total-e.burst_left
             angle=e.burst_angle+sin((index+1)*1.83)*(.028 if phase==1 else .045)
             sx,sy=self.muzzle_position((e.x+cos(angle)*400,e.y+24+sin(angle)*400),e)
-            speed=460+phase*20
-            self.bullets.append(Bullet(sx,sy,cos(angle)*speed,sin(angle)*speed,'enemy',6,'machinegun'))
+            self.fire_guard(e,angle,460+phase*20,'machinegun')
             self.effects.append([sx,sy,.07,'flash'])
-            self.events.append('machinegun')
             e.burst_left-=1;e.burst_delay+=.085 if phase==1 else .07
         if e.burst_left<=0:
             e.attack_cycle+=1;e.timer=2.05 if phase==1 else 1.7
@@ -1123,27 +1326,17 @@ class Game:
         kept = []
         for b in self.bullets:
             nx, ny = b.x+b.vx*dt, b.y+b.vy*dt
-            best_t, hit_actor, hit_window = 2.0, None, False
+            best_t, hit_player = 2.0, False
             for rect in self.solids():
                 t = segment_box(b.x, b.y, nx, ny, rect, 2)
                 if t is not None and t < best_t:
-                    best_t, hit_actor = t, None
-            if b.owner=='player' and self.command_window and self.command_window.hp>0:
-                t=segment_box(b.x,b.y,nx,ny,self.command_window.box,2)
-                if t is not None and t<=best_t:best_t,hit_window=t,True
-            targets = [e for e in self.enemies if e.alive and not (e.kind=='finalboss' and self.command_window)] if b.owner == "player" else [self.player]
-            for actor in targets:
-                t = segment_box(b.x, b.y, nx, ny, actor.box, 2)
-                if t is not None and t < best_t:
-                    best_t, hit_actor, hit_window = t, actor, False
+                    best_t = t
+            t=segment_box(b.x,b.y,nx,ny,self.player.box,2)
+            if t is not None and t<best_t:
+                best_t,hit_player=t,True
             if best_t <= 1:
-                if hit_window:
-                    self.damage_window(impact=(b.x+(nx-b.x)*best_t,b.y+(ny-b.y)*best_t))
-                elif hit_actor is self.player:
-                    if self.grace <= 0:
-                        self.die()
-                elif hit_actor is not None:
-                    self.damage_enemy(hit_actor)
+                if hit_player:
+                    self.hurt_player()
                 self.effects.append([b.x+(nx-b.x)*best_t, b.y+(ny-b.y)*best_t, .2, "spark"])
                 continue
             b.x, b.y, b.life = nx, ny, b.life-dt
@@ -1151,8 +1344,31 @@ class Game:
                 kept.append(b)
         self.bullets = kept
 
+    def update_gravity_lock(self, dt):
+        lock=self.gravity_lock
+        if lock is None:
+            return
+        if self.mode==2 and self.view_turn==0:
+            if not lock.opened:
+                lock.speed+=GRAVITY*dt
+                lock.travel=min(1.,lock.travel+lock.speed*dt/hypot(lock.home[0]-lock.plate[0],lock.home[1]-lock.plate[1]))
+                if lock.travel==1:
+                    lock.opened=True
+                    self.message('추가 압력판에 닿았습니다 / 2D에서 문을 통과하세요')
+                    self.events.append('clear')
+            if lock.opened and self.player.box[0]>=lock.gate[2]:
+                lock.passed=True
+        elif lock.travel>0:
+            lock.return_at=min(1.,lock.return_at+dt/.85)
+            t=lock.return_at
+            lock.travel=lock.return_from*(1-t*t*(3-2*t))
+
+    def tick(self, dt, move=(0,0), aim=(900,300)):
+        self.tick_world(dt,move,aim)
+        self.apply_boss_shift()
+
     @gravity_frame
-    def tick(self, dt, move=(0, 0), aim=(900, 300), firing=False):
+    def tick_world(self, dt, move=(0, 0), aim=(900, 300)):
         dt = clamp(dt, 0, .05)
         if self.state in ('dead','over'):
             self.advance_deaths(dt)
@@ -1162,7 +1378,6 @@ class Game:
         self.player.facing = direction_index(aim[0]-self.player.x,aim[1]-self.player.y-24,self.mode)
         self.elapsed += dt
         self.hint_left = max(0, self.hint_left-dt)
-        self.shot_cooldown = max(0, self.shot_cooldown-dt)
         if self.mode == 4:
             self.time_left -= dt
             if self.time_left <= 0:
@@ -1185,17 +1400,14 @@ class Game:
         if self.held:
             ox,oy=turn_point(0,49,-self.view_turn if not self._local_depth else 0)
             self.held.x,self.held.y=self.player.x+ox,self.player.y+oy
-        if self.reload_left > 0:
-            self.reload_left -= world_dt
-            if self.reload_left <= 0:
-                take = min(MAGAZINE_SIZE-self.magazine, self.reserve)
-                self.magazine, self.reserve = self.magazine+take, self.reserve-take
-        if firing:
-            self.shoot(aim)
         if world_dt > 0:
             self.advance_deaths(world_dt)
             self.world_time += world_dt
             self.grace = max(0, self.grace-world_dt)
+            self.player.hurt_left=max(0,self.player.hurt_left-world_dt)
+            self.melee_left=max(0,self.melee_left-world_dt)
+            self.knife_throw_left=max(0,self.knife_throw_left-world_dt)
+            self.update_gravity_lock(world_dt)
             self.update_crates(world_dt)
             self.update_enemies(world_dt)
             if self.state != "playing":
@@ -1211,17 +1423,8 @@ class Game:
                 self.history.append((self.world_time, self.player.x, self.player.y))
             while len(self.history) > 1 and self.history[0][0] < self.world_time-4.1:
                 self.history.popleft()
-            for pickup in list(self.ammo_pickups):
-                if hypot(self.player.x-pickup[0], self.player.y-pickup[1]) < 46:
-                    amount = min(28, max(0, MAX_AMMO-self.total_ammo))
-                    if amount:
-                        self.reserve += amount
-                        self.ammo_pickups.remove(pickup)
-                        self.events.append("pickup")
-                        self.message(f"예비 탄약 +{amount} / 최대 합계 {MAX_AMMO}발")
-                    elif self.hint_left <= 0:
-                        self.message(f"탄약이 가득 찼습니다 / 합계 {MAX_AMMO}발")
-        if not any(e.alive for e in self.enemies) and not self.clear:
+        if (not self.clear and not any(e.alive for e in self.enemies)
+                and (not self.gravity_lock or self.gravity_lock.passed)):
             self.clear = True
             if self.room_index==5 and not self.awakened:
                 self.awakened=True;self.events.append('rewind')

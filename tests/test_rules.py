@@ -6,7 +6,7 @@ from core import Game, Actor, Crate, Bullet, BOTTOM, segment_box
 
 
 def sandbox():
-    game=Game();game.start();game.crates=[];game.obstacles=[];game.ammo_pickups=[]
+    game=Game();game.start();game.crates=[];game.obstacles=[];game.supplies=[];game.seams=[]
     game.enemies=[Actor(1130,600,'sentry',timer=100)]
     game.grace=100
     return game
@@ -46,10 +46,10 @@ class Rules(unittest.TestCase):
     def test_rewind_moves_only_player_and_costs_age(self):
         game=sandbox();game.set_mode(3)
         for _ in range(120):game.tick(.025,(1,0))
-        current=game.player.x;ammo=game.magazine;game.set_mode(4)
+        current=game.player.x;game.grenade_stock=2;game.set_mode(4)
         self.assertTrue(game.rewind_points());game.select_rewind(index=len(game.rewind_points())-1)
         self.assertTrue(game.rewind());self.assertLess(game.player.x,current)
-        self.assertEqual((game.mode,game.age,game.magazine),(3,21,ammo))
+        self.assertEqual((game.mode,game.age,game.grenade_stock),(3,21,2))
 
     def test_rewind_rejects_new_solid_at_recorded_position(self):
         game=sandbox();game.set_mode(3)
@@ -62,7 +62,7 @@ class Rules(unittest.TestCase):
         game=sandbox()
         for expected in (21,23,27,35):
             game.die();self.assertEqual(game.age,expected)
-            game.magazine=0;game.retry();self.assertEqual(game.magazine,6)
+            game.grenade_stock=3;game.retry();self.assertEqual(game.grenade_stock,0)
         game.die();self.assertEqual(game.state,'over');self.assertGreaterEqual(game.age,40)
         game.retry();self.assertEqual((game.age,game.room_index),(20,0))
 
@@ -73,12 +73,6 @@ class Rules(unittest.TestCase):
         game=sandbox();young=game.speed;game.age=36
         self.assertEqual(game.precision,.1);self.assertLess(game.speed,young)
 
-    def test_ammunition_conserved_during_reload(self):
-        game=sandbox();game.magazine=2;game.reserve=7;self.assertTrue(game.reload())
-        for _ in range(28):game.tick(.05)
-        self.assertEqual((game.magazine,game.reserve),(6,3))
-        self.assertFalse(game.reload())
-
     def test_pickup_throw_and_falling_attack(self):
         game=sandbox();game.crates=[Crate(game.player.x+50,game.player.y)]
         self.assertTrue(game.pickup());self.assertTrue(game.throw((900,300)));self.assertIsNone(game.held)
@@ -88,20 +82,21 @@ class Rules(unittest.TestCase):
         self.assertFalse(game.enemies[0].alive)
 
     def test_swept_bullet_hits_instead_of_tunneling(self):
-        game=sandbox();game.enemies=[Actor(650,300,'sentry')]
-        game.bullets=[Bullet(600,300,2000,0,'player')];game.set_mode(3);game.tick(.05)
-        self.assertFalse(game.enemies[0].alive)
+        game=sandbox();game.player.x,game.player.y=650,300;game.grace=0
+        game.bullets=[Bullet(600,300,2000,0,'enemy')];game.set_mode(3);game.tick(.05)
+        self.assertEqual(game.player.hp,2)
         self.assertIsNotNone(segment_box(0,0,100,0,(45,-10,55,10)))
 
     def test_cover_intercepts_bullet_before_enemy(self):
-        game=sandbox();game.set_mode(3);game.enemies=[Actor(700,300,'sentry')]
-        game.crates=[Crate(650,300)];game.bullets=[Bullet(600,300,2000,0,'player')]
-        game.tick(.05);self.assertTrue(game.enemies[0].alive);self.assertEqual(len(game.bullets),0)
+        game=sandbox();game.set_mode(3);game.player.x,game.player.y=700,300;game.grace=0
+        game.crates=[Crate(650,300)];game.bullets=[Bullet(600,300,3000,0,'enemy')]
+        game.tick(.05);self.assertEqual(game.player.hp,3);self.assertEqual(len(game.bullets),0)
 
     def test_all_twelve_chapters_reachable_and_streak_resets(self):
         game=sandbox();game.streak=3
         self.assertEqual(len(game.levels),12)
         for i in range(len(game.levels)):
+            if game.gravity_lock:game.gravity_lock.passed=True
             game.clear=True;self.assertTrue(game.next_room());self.assertEqual(game.streak,0)
         self.assertEqual(game.state,'won')
 

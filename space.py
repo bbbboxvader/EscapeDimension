@@ -28,11 +28,12 @@ def gravity_frame(method):
             x,y=turn_point(*(args[:2] if len(args)>=2 else (kwargs['x'],kwargs['y'])),turns)
             if len(args)>=2:args[:2]=[x,y]
             else:kwargs.update(x=x,y=y)
-        aim_index=2 if method.__name__=='tick' else 0 if method.__name__ in ('shoot','throw','throw_knife') else None
+        aim_index=2 if method.__name__=='tick_world' else 0 if method.__name__ in (
+            'throw','throw_knife','place_knife','melee','throw_grenade') else None
         if aim_index is not None:
             if len(args)>aim_index:args[aim_index]=turn_point(*args[aim_index],turns)
             elif 'aim' in kwargs:kwargs['aim']=turn_point(*kwargs['aim'],turns)
-            elif method.__name__=='tick':kwargs['aim']=turn_point(900,300,turns)
+            elif method.__name__=='tick_world':kwargs['aim']=turn_point(900,300,turns)
         levels=self.levels
         player=self.player
         self._local_depth+=1

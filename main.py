@@ -32,7 +32,7 @@ from sdl2 import (SDL_SetWindowTitle, SDL_SetRenderDrawColor, SDL_RenderClear,
                   SDL_WINDOW_INPUT_FOCUS, SDL_RenderSetClipRect, SDL_Rect)
 
 from core import (Game, WIDTH, HEIGHT, LEFT, RIGHT, BOTTOM, TOP, clamp,
-                  MAGAZINE_SIZE, MAX_AMMO, RELOAD_DURATION, DEATH_DURATION,
+                  ENEMY_RELOAD_TIME, DEATH_DURATION,
                   BOSS_KINDS, Grenade)
 from visuals import direction_index, atlas_region, motion_frame, torso_angle, deform_upper_point
 from camera import Camera
@@ -57,7 +57,6 @@ class App:
         self.selected_chapter = (getattr(args,'chapter',None) or 1)-1
         self.keys = set()
         self.mouse = (820, 320)
-        self.mouse_down = False
         self.paused = False
         self.help = False
         self.running = True
@@ -114,11 +113,16 @@ class App:
         if self.selected_chapter:
             self.game.room_index=self.selected_chapter
             self.game.load_room()
-        self.camera.follow(self.game.player,self.game.bounds,self.game.room.get('arena') if self.game.command_window else None,self.game.view_turn)
+        self.follow_camera()
+
+    def follow_camera(self):
+        game=self.game
+        arena=game.room['arena'] if game.command_window else game.bounds if game.room_index==5 else None
+        self.camera.follow(game.player,game.bounds,arena,game.view_turn)
 
     @property
     def world_mouse(self):
-        self.camera.follow(self.game.player,self.game.bounds,self.game.room.get('arena') if self.game.command_window else None,self.game.view_turn)
+        self.follow_camera()
         return self.camera.to_world(*self.mouse)
 
     def text(self, value, x, y, size=18, color=INK):
@@ -209,39 +213,31 @@ class App:
         if actor.kind in ('grenadier',*BOSS_KINDS):
             self.special_actor(actor,alpha)
             return
-        reload_progress = 1-self.game.reload_left/RELOAD_DURATION if player and self.game.reload_left>0 else None
         atlas,frame = motion_frame(facing,actor.walk_distance,actor.moving,
-                                  reload_progress,actor.death_elapsed if not actor.alive else None,
+                                  death_elapsed=actor.death_elapsed if not actor.alive else None,
                                   enemy=not player,death_duration=DEATH_DURATION)
+        if player and actor.alive:
+            atlas,frame='knife_enemy',facing+(int(actor.walk_distance/32)%2)*8
+            if actor.hurt_left and int(self.ui_time*18)%2:
+                alpha=min(alpha,115)
         if player:
             self.player_motion = atlas,frame
             self.player_layers = None
         if not actor.alive and not player:
             alpha = int(max(95,255-max(0,actor.death_elapsed-1)*65))
-        bob = abs(math.sin(actor.walk_distance*.15))*1.0 if actor.alive and actor.moving and reload_progress is None else 0
+        bob = abs(math.sin(actor.walk_distance*.15))*1.0 if actor.alive and actor.moving else 0
         shade = CYAN if player else RED
         self.line(actor.x-13,actor.y-21,actor.x+13,actor.y-21,shade,70)
         self.line(actor.x-8,actor.y-23,actor.x+8,actor.y-23,shade,35)
-        knife=actor.kind=='knife'
-        if knife:
-            knife_frame=facing+(int(actor.walk_distance/32)%2)*8
-            progress=clamp(actor.death_elapsed/DEATH_DURATION,0,1) if not actor.alive else 0
-            angle=progress*math.pi/2*(-1 if facing in (3,4,5) else 1)
-            self.character_frame(knife_frame,actor.x,actor.y+(18-10*progress)*scale,84,alpha,'knife_enemy',angle)
-            self.last_enemy_art='knife_enemy',knife_frame
-        elif actor.alive and (self.game.mode==2 or reload_progress is not None):
-            lower=motion_frame(facing,actor.walk_distance,actor.moving,enemy=not player)
-            angle=torso_angle(dx,dy) if self.game.mode==2 and reload_progress is None else 0
+        if actor.alive and self.game.mode==2:
+            lower=(atlas,frame) if player else motion_frame(facing,actor.walk_distance,actor.moving,enemy=True)
+            angle=torso_angle(dx,dy)
             self.character_layers((atlas,frame),lower,actor.x,actor.y+(18+bob)*scale,84,alpha,angle)
             if player:
                 self.player_layers={'upper':(atlas,frame),'lower':lower,'angle':angle}
         else:
             self.character_frame(frame,actor.x,actor.y+(18+bob)*scale,84,alpha,atlas)
             if player:self.player_layers=None
-        if not player and actor.alive and actor.kind=='knife':
-            self.text('KNIFE',actor.x-20,actor.y+70,14,(200,105,37))
-        elif not player and actor.alive and actor.kind == 'hunter':
-            self.text('!',actor.x-3,actor.y+70,14,(177,98,38))
 
     def special_actor(self,actor,alpha):
         group={'grenadier':0,'midboss':1,'finalboss':2}[actor.kind]
@@ -308,24 +304,30 @@ class App:
                         elif self.game.clear: self.game.next_room()
                 elif self.game.state=="playing" and not self.paused and not self.help:
                     if key in (p.SDLK_2,p.SDLK_3,p.SDLK_4): self.game.set_mode(key-p.SDLK_0)
-                    elif key==p.SDLK_r: self.game.reload()
                     elif key==p.SDLK_SPACE and not was_down: self.game.jump()
                     elif key==p.SDLK_e: self.game.pickup()
                     elif key==p.SDLK_q: self.game.throw(self.world_mouse)
                     elif key==p.SDLK_f and not was_down:self.game.throw_knife(self.world_mouse)
+                    elif key==p.SDLK_c and not was_down:self.game.place_knife(self.world_mouse)
+                    elif key==p.SDLK_g and not was_down:self.game.throw_grenade(self.world_mouse)
+                    elif key==p.SDLK_v and not was_down:self.game.melee(self.world_mouse)
                     elif key in (p.SDLK_z,p.SDLK_x) and not was_down:self.game.rotate_view(-1 if key==p.SDLK_z else 1)
                     elif key==p.SDLK_LEFT: self.game.select_rewind(-1)
                     elif key==p.SDLK_RIGHT: self.game.select_rewind(1)
             elif event.type == p.SDL_MOUSEMOTION:
                 self.mouse=(event.x,HEIGHT-event.y)
-            elif event.type == p.SDL_MOUSEBUTTONUP:
-                if event.button==1:self.mouse_down=False
             elif event.type == p.SDL_MOUSEWHEEL:
                 if self.game.mode==4:self.game.select_rewind(-event.y)
-            elif event.type == p.SDL_MOUSEBUTTONDOWN and event.button==1:
+            elif event.type == p.SDL_MOUSEBUTTONDOWN:
                 self.mouse=(event.x,HEIGHT-event.y)
                 if self.game.state=="title":
-                    if 505<self.mouse[0]<775 and 185<self.mouse[1]<243:self.start_game()
+                    if event.button==1 and 505<self.mouse[0]<775 and 185<self.mouse[1]<243:self.start_game()
+                elif self.game.state!='playing' or self.paused or self.help:
+                    continue
+                elif event.button==3:
+                    self.game.melee(self.world_mouse)
+                elif event.button!=1:
+                    continue
                 elif self.game.mode==4 and self.mouse[1]<135:
                     points=self.game.rewind_points()
                     if points:
@@ -336,10 +338,10 @@ class App:
                     wx,wy=self.world_mouse
                     near=[(math.hypot(x-wx,y-wy),i) for i,(_,x,y,_) in enumerate(points)]
                     if near and min(near)[0]<25:self.game.select_rewind(index=min(near)[1])
-                    else:self.mouse_down=True
-        # Focus loss should never leave movement or firing latched.
+                    else:self.game.throw_knife(self.world_mouse)
+        # Focus loss should never leave movement latched.
         if not SDL_GetWindowFlags(api.window)&SDL_WINDOW_INPUT_FOCUS and not self.args.smoke:
-            self.keys.clear();self.mouse_down=False
+            self.keys.clear()
 
     def arrow(self,x,y,dx,dy,color=CYAN,length=29,alpha=255):
         endx,endy=x+dx*length,y+dy*length
@@ -399,25 +401,30 @@ class App:
         self.text(label,636,751,20,mode_colors[g.mode])
         self.text(f"AGE {g.age:02d} / 40",970,754,26,RED if g.age>=35 else INK)
         self.text(f"CHAPTER {g.room_index+1:02d} / {len(g.levels):02d}",970,715,18,MUTED)
-        self.text(f"{g.magazine:02d}",79,97,42,CYAN if g.magazine else RED)
-        self.text(f"/ {g.reserve:02d}",143,98,23,MUTED)
-        self.text(f"합계 {g.total_ammo:02d} / {MAX_AMMO}",80,44,14,MUTED)
-        self.text("R 장전" if not g.reload_left else f"장전 중 {g.reload_left:.1f}s",80,66,16,MUTED)
+        self.text("체력",79,111,16,INK)
+        for i in range(g.player.max_hp):
+            x=79+34*i
+            self.rect(x,80,x+26,99,RED if i<g.player.hp else (217,212,204),True)
+        knife_label='E 칼 회수'
+        if g.knife_owned:
+            knife_label=f'칼 준비 {g.knife_throw_left:.1f}초' if g.knife_throw_left else '칼 소지'
+        self.text(knife_label,79,59,16,CYAN)
+        self.text(f'G 수류탄 {g.grenade_stock}',79,35,16,MUTED)
         self.text(f"{g.room['name']}   ·   남은 적 {sum(e.alive for e in g.enemies)}",92,638,20,MUTED)
         if g.mode==4:
             self.text(f"{g.time_left:04.1f}s",983,638,23,PURPLE)
             self.text("WORLD PAUSED" if g.time_frozen else "WORLD MOVING",880,610,14,PURPLE)
             self.rect(880,596,1158,600,(224,216,237),True)
             self.rect(880,596,880+278*max(0,g.time_left)/10,600,PURPLE,True)
-        self.text('2 평면  3 자유  4 시간  E 집기  Q 상자  F 칼  Z/X 회전  F1 도움말',286,30,14,MUTED)
-        self.text(('각성 ON' if g.awakened else '6챕터 클리어 시 각성')+f' / 회전 {g.view_turn*90}° / 칼 {int(g.knife_owned)} / 1',92,530,14,PURPLE if g.awakened else MUTED)
+        self.text('2/3/4 차원  E 집기  Q 상자  F 칼 투척  V 근접  G 수류탄  F1 도움말',286,30,14,MUTED)
+        self.text(('각성 ON' if g.awakened else '6챕터 클리어 시 각성')+f' / 회전 {g.view_turn*90}°',92,530,14,PURPLE if g.awakened else MUTED)
         if g.hint_left>0 and boss and ('각성' in g.hint or '칼' in g.hint):self.text(g.hint,92,604,14,CYAN)
         if g.mode==2:
             self.text("A / D 좌우 이동   ·   SPACE 점프",293,101,20,CYAN)
-            self.text('상자·칼은 80px 이상 낙하해야 피해 / F 칼 투척',293,72,16,MUTED)
+            self.text('80px 이상 칼 낙하: 즉사 / 짧은 낙하: 약한 피해',293,72,16,MUTED)
         elif g.mode==3:
             self.text("W / A / S / D 자유 이동",293,101,20,(152,115,27))
-            self.text("원근 없는 같은 종이가 바닥이 됩니다",293,72,16,MUTED)
+            self.text("C 칼 배치 → 2D에서 낙하 / 검은 선은 낭떠러지",293,72,16,MUTED)
         else:self.timeline()
         boss=next((e for e in g.enemies if e.alive and e.kind in BOSS_KINDS),None)
         if boss:
@@ -426,16 +433,18 @@ class App:
             self.rect(450,675,890,680,(221,212,230),True)
             self.rect(450,675,450+440*boss.hp/boss.max_hp,680,PURPLE,True)
             self.text(f'{boss.hp} / {boss.max_hp}',900,682,16,PURPLE)
+            if boss.kind=='midboss':
+                if g.boss_shift:
+                    action,value=g.boss_shift
+                    warning=f'{value}D 전환' if action=='mode' else ('오른쪽 회전' if value>0 else '왼쪽 회전')
+                    self.text(f'{warning} 예고  {g.shift_warning:.1f}초',95,610,18,PURPLE)
+                else:
+                    self.text(f'공간 조작 대기 {g.boss_shift_left:.1f}초',95,610,14,PURPLE)
         if g.hint_left>0 and not boss:
             self.text(g.hint,95,609,16,PURPLE if g.mode==4 else CYAN)
-        if g.reload_left>0 and g.player.alive:
-            progress=1-g.reload_left/RELOAD_DURATION
-            x,y=self.camera.to_screen(g.player.x,g.player.y)
-            self.rect(x-25,y-39,x+25,y-35,(219,221,216),True)
-            self.rect(x-25,y-39,x-25+50*progress,y-35,CYAN,True)
         if g.command_window and g.mode!=4:
             self.rect(285,56,969,121,PAPER,True)
-            self.text('A/D·Space / 3 자유 이동 / 관제창에 사격' if g.mode==2 else 'WASD 회피 / 창문 사격 / F 칼 투척',293,101,20,CYAN)
+            self.text('A/D·Space / 3 자유 이동 / F 관제창 공격' if g.mode==2 else 'WASD 회피 / F 관제창에 칼 투척 / E 회수',293,101,20,CYAN)
             self.text('4 → Z/X 회전 → 2 낙하 / 회전 폭탄은 창문에 6피해',293,72,16,MUTED)
         if g.mode!=4:self.minimap()
 
@@ -449,6 +458,12 @@ class App:
         for r in g.obstacles:
             a,b=point(r[0],r[1]);c,d=point(r[2],r[3])
             self.rect(a,b,max(a+1,c),max(b+1,d),(145,132,107),True)
+        for seam in g.seams:
+            if g.mode!=2 or not seam.broken:
+                self.rect(*point(*seam.box[:2]),*point(*seam.box[2:]),INK,True)
+        if g.gravity_lock and not g.gravity_lock.opened:
+            gate=g.gravity_lock.gate
+            self.rect(*point(*gate[:2]),*point(*gate[2:]),PURPLE,True)
         for e in g.enemies:
             if e.alive:
                 x,y=point(e.x,e.y);p.draw_circle(x,y,3 if e.kind in BOSS_KINDS else 2,*RED,235,True)
@@ -464,7 +479,7 @@ class App:
         a,b=point(clamp(min(p[0] for p in corners),ml,mr),clamp(min(p[1] for p in corners),mb,mt))
         c,d=point(clamp(max(p[0] for p in corners),ml,mr),clamp(max(p[1] for p in corners),mb,mt))
         self.rect(a,b,c,d,CYAN,False,180)
-        self.text('LASER CHAMBER' if g.command_window else 'MAP / 갈색 벽: 폭발로 파괴',1014,130,14,MUTED)
+        self.text('LASER CHAMBER' if g.command_window else 'MAP / 검은 선: 차원 경계',1014,130,14,MUTED)
 
     def timeline(self):
         g=self.game;points=g.rewind_points()
@@ -484,7 +499,7 @@ class App:
     def world(self):
         """Project an isolated render copy through the same camera used by aiming."""
         real=self.game
-        self.camera.follow(real.player,real.bounds,real.room.get('arena') if real.command_window else None,real.view_turn)
+        self.follow_camera()
         point=self.camera.to_screen;box=self.camera.box;vector=self.camera.vector
         scale=self.camera.scale
         g=copy(real)
@@ -498,12 +513,22 @@ class App:
         g.player=actor(real.player);g.enemies=[actor(e) for e in real.enemies]
         g.crates=[moving(c) for c in real.crates];g.knives=[moving(k) for k in real.knives]
         g.obstacles=[box(r) for r in real.obstacles];g.reinforced={box(r) for r in real.reinforced}
-        g.bullets=[moving(b) for b in real.bullets];g.grenades=[replace(moving(b),radius=b.radius*scale) for b in real.grenades]
+        g.seams=[replace(s,box=box(s.box)) for s in real.seams]
+        if real.gravity_lock:
+            lock=real.gravity_lock
+            g.gravity_lock=replace(lock,gate=box(lock.gate),home=point(*lock.home),plate=point(*lock.plate))
+        self.vision_outlines=[
+            ([point(*v) for v in real.vision_polygon(e)],e.sees_player)
+            for e in real.enemies if e.alive and not (e.kind=='finalboss' and real.command_window)
+        ]
+        g.bullets=[moving(b) for b in real.bullets]
+        g.grenades=[replace(moving(b),radius=b.radius*scale,source=g.player if b.source is real.player else b.source)
+                    for b in real.grenades]
         g.blasts=[replace(b,x=point(b.x,b.y)[0],y=point(b.x,b.y)[1],radius=b.radius*scale) for b in real.blasts]
         g.fragments=[moving(b) for b in real.fragments]
         g.command_window=replace(real.command_window,box=box(real.command_window.box)) if real.command_window else None
         g.lasers=[replace(l,x1=point(l.x1,l.y1)[0],y1=point(l.x1,l.y1)[1],x2=point(l.x2,l.y2)[0],y2=point(l.x2,l.y2)[1],width=l.width*scale) for l in real.lasers]
-        g.ammo_pickups=[point(x,y) for x,y in real.ammo_pickups]
+        g.supplies=[point(*v) for v in real.supplies]
         g.effects=[[*point(x,y),life,kind] for x,y,life,kind in real.effects]
         points=[(ago,*point(x,y),safe) for ago,x,y,safe in real.rewind_points()]
         g.rewind_points=lambda:points
@@ -520,10 +545,55 @@ class App:
             SDL_RenderSetClipRect(api.renderer,None)
             self.game=real;self.scene_scale=1.
 
+    def draw_vision(self, points, alert):
+        color=RED if alert else (174,130,47)
+        vertices=(SDL_Vertex*len(points))()
+        for vertex,(x,y) in zip(vertices,points):
+            vertex.position.x,vertex.position.y=x,HEIGHT-y
+            vertex.color.r,vertex.color.g,vertex.color.b=color
+            vertex.color.a=42 if alert else 25
+        indices=[index for i in range(1,len(points)-1) for index in (0,i,i+1)]
+        SDL_RenderGeometry(api.renderer,None,vertices,len(vertices),
+                           (ctypes.c_int*len(indices))(*indices),len(indices))
+        self.line(*points[0],*points[1],color,145)
+        self.line(*points[0],*points[-1],color,145)
+        for a,b in zip(points[1:],points[2:]):
+            self.line(*a,*b,color,95)
+
+    def draw_dimension_objects(self):
+        g=self.game
+        for seam in g.seams:
+            l,b,r,t=seam.box
+            if seam.broken and g.mode==2:
+                self.rect(l,b,r,t,INK,False,45)
+                continue
+            self.rect(l,b,r,t,(18,23,33) if g.mode!=2 else (55,54,61),True)
+            self.rect(l,b,r,t,INK)
+            if g.mode==2:
+                for x in range(int(l)+10,int(r)-6,27):
+                    self.line(x,b+3,x+13,t-3,(108,105,114),130)
+            self.text('파괴 가능' if g.mode==2 else '낭떠러지',l+10,t+18,14,INK)
+        if g.gravity_lock:
+            lock=g.gravity_lock
+            l,b,r,t=lock.gate
+            if not lock.opened:
+                self.rect(l,b,r,t,(64,60,82),True)
+            else:
+                self.rect(l,b,r,t,CYAN,False,100)
+            self.line(*lock.home,*lock.plate,(166,126,44),170)
+            x,y=lock.plate
+            self.rect(x-24,y-32,x+24,y-24,CYAN if lock.opened else (171,137,62),True)
+            x,y=lock.weight
+            self.rect(x-16,y-19,x+16,y+19,(200,156,54),True)
+            self.rect(x-16,y-19,x+16,y+19,INK)
+            self.text('중력 추',x-68,y+4,14,INK)
+            if lock.travel>0 and g.mode!=2:
+                self.text('회수 중',x-68,y-13,14,PURPLE)
+
     def draw_world(self):
         g=self.game
         self.map_details()
-        if g.command_window:
+        if g.command_window or g.room_index==5:
             l,b,r,t=g.movement_bounds(g.player)
             self.rect(l,b,l+6,t,(88,98,109),True)
             self.rect(r-6,b,r,t,(88,98,109),True)
@@ -534,6 +604,9 @@ class App:
             for i,(_,x,y,safe) in enumerate(points):
                 p.draw_circle(x,y,15 if i==g.selected else 9,*(PURPLE if safe else RED),100,False)
                 if i==g.selected:self.character_frame(direction_index(self.mouse[0]-x,self.mouse[1]-y-24,g.mode),x,y+18,84,78)
+        self.draw_dimension_objects()
+        for points,alert in self.vision_outlines:
+            self.draw_vision(points,alert)
         for rect in g.obstacles:
             x1,y1,x2,y2=rect
             self.rect(x1+3,y1-4,x2+3,y2-4,(160,164,155),True,38)
@@ -548,8 +621,10 @@ class App:
             self.line(x1+2,y2-2,x2-2,y2-2,(255,254,242))
             for x in (x1+6,x2-6):
                 p.draw_circle(x,(y1+y2)/2,2,136,145,135,200,True)
-        for pickup in g.ammo_pickups:
+        for pickup in g.supplies:
             self.sprite(5,*pickup,64)
+            if math.hypot(pickup[0]-g.player.x,pickup[1]-g.player.y)<100*self.scene_scale:
+                self.text('E 수류탄 보급',pickup[0]-27,pickup[1]+31,14,CYAN)
         for crate in g.crates:
             if g.mode!=2:self.line(crate.x-18,crate.y-24,crate.x+18,crate.y-24,(181,177,154),90)
             self.sprite(4,crate.x,crate.y+3*self.scene_scale,79)
@@ -572,7 +647,7 @@ class App:
             if e.alive and e.winding and not g.clear:
                 self.line(e.x,e.y+24,e.aim_x,e.aim_y,RED,145 if g.time_frozen else 220)
                 p.draw_circle(e.aim_x,e.aim_y,10,*RED,145,False)
-                grenade_attack=e.kind=='grenadier'
+                grenade_attack=e.kind=='grenadier' and e.grenade_left<=.65
                 if grenade_attack:
                     p.draw_circle(e.aim_x,e.aim_y,100,*RED,85,False)
                 elif e.kind in BOSS_KINDS:
@@ -584,11 +659,17 @@ class App:
                         length=math.hypot(e.aim_x-e.x,e.aim_y-e.y-24)
                         for delta in (-.04,.04) if e.kind=='midboss' else (-.575,.575):
                             self.line(e.x,e.y+24,e.x+math.cos(angle+delta)*length,e.y+24+math.sin(angle+delta)*length,RED,65)
-            target=(e.aim_x,e.aim_y) if e.winding else (g.player.x,g.player.y+24)
+            angle=e.look_angle-g.view_turn*math.pi/2
+            target=(e.aim_x,e.aim_y) if e.winding else (e.x+math.cos(angle)*100,e.y+24*self.scene_scale+math.sin(angle)*100)
             self.actor(e,target)
+            if e.alive and e.reload_left:
+                y=e.y+(e.head_height+22)*self.scene_scale
+                self.text('장전 중',e.x-22,y+8,14,RED)
+                self.rect(e.x-21,y-5,e.x+21,y-2,(224,214,199),True)
+                self.rect(e.x-21,y-5,e.x-21+42*(1-e.reload_left/ENEMY_RELOAD_TIME),y-2,RED,True)
         if g.command_window:self.draw_command_window()
         self.actor(g.player,self.mouse,player=True)
-        if g.player.alive:
+        if g.player.alive and g.knife_owned:
             scale=self.scene_scale
             ax,ay=self.mouse[0]-g.player.x,self.mouse[1]-g.player.y-24*scale
             if g.mode==2:
@@ -605,14 +686,14 @@ class App:
         if g.grace>0 and g.player.alive:
             p.draw_circle(g.player.x,g.player.y,35,*CYAN,100,False)
         for b in g.bullets:
-            color=CYAN if b.owner=="player" else (228,166,55) if b.style=='machinegun' else RED
+            color=(228,166,55) if b.style=='machinegun' else RED
             p.draw_circle(b.x,b.y,4,*color,255,True)
             norm=math.hypot(b.vx,b.vy) or 1
             length=24 if b.style=='machinegun' else 12
             self.line(b.x-b.vx/norm*length,b.y-b.vy/norm*length,b.x,b.y,color)
         for laser in g.lasers:self.draw_laser(laser)
         for grenade in g.grenades:
-            bomb_color=CYAN if grenade.redirected else RED
+            bomb_color=CYAN if grenade.redirected or grenade.source is self.game.player else RED
             lift=(max(0,math.sin(math.pi*min(1,grenade.age/grenade.flight_time)))*65*self.scene_scale if g.mode!=2 else 0)
             landing=max(0,grenade.flight_time-grenade.age)
             tx,ty=grenade.x+grenade.vx*landing,grenade.y+grenade.vy*landing
@@ -715,7 +796,7 @@ class App:
         self.text("2D  좌우와 낙하",114,322,23,CYAN)
         self.text("3D  8방향 자유 이동",114,281,23,(152,115,27))
         self.text("4D  정지와 과거 위치",114,240,23,PURPLE)
-        self.character_frame(7,880,399,285)
+        self.character_frame(7,880,399,285,atlas='knife_enemy')
         self.sprite(4,1075,495,130)
         self.character_frame(12,1080,286,188)
         self.rect(505,185,775,243,CYAN,True)
@@ -727,22 +808,22 @@ class App:
         self.background()
         if self.args.smoke and self.args.smoke_scene=='motions':
             self.text('CHARACTER MOTION / FRAME PREVIEW',100,625,26,INK)
-            rows=[('WALK', 'walk_player', [0,8,4,12]),
-                  ('RELOAD', 'reload_player', [0,8,4,12]),
+            rows=[('WALK', 'knife_enemy', [0,8,4,12]),
+                  ('GUARD', 'walk_enemy', [0,8,4,12]),
                   ('DEATH', 'death_both', [0,1,2,3])]
             for row,(label,atlas,frames) in enumerate(rows):
                 y=510-row*145
                 self.text(label,105,y,16,CYAN)
                 for col,frame in enumerate(frames):
                     self.character_frame(frame,365+col*210,y,132,atlas=atlas)
-            self.text('2D: LEFT / RIGHT     3D + 4D: EIGHT DIRECTIONS     AMMO: 6 / TOTAL 42',100,95,16,MUTED)
+            self.text('2D: LEFT / RIGHT     3D + 4D: EIGHT DIRECTIONS',100,95,16,MUTED)
         elif self.args.smoke and self.args.smoke_scene=='directions':
             self.text('8-DIRECTION CHARACTER ATLAS',100,624,26,INK)
             self.text('PLAYER / MOUSE AIM     ·     ENEMY / TARGET TRACKING',100,590,16,MUTED)
             names=('E','NE','N','NW','W','SW','S','SE')
             for i in range(8):
                 x=150+i*140
-                self.character_frame(i,x,447,132)
+                self.character_frame(i,x,447,132,atlas='knife_enemy')
                 self.text(names[i],x-10,345,16,CYAN)
                 self.character_frame(i+8,x,254,132)
             self.text('Python + pico2d / fixed camera, eight distinct facing images',100,95,18,MUTED)
@@ -752,7 +833,7 @@ class App:
             g=self.game
             if g.state=="dead" and g.death_finished:
                 self.panel("페이지를 다시 펼칩니다",f"나이 +{g.last_age_cost}  /  현재 {g.age}세",[
-                    "한 번의 피격으로 이번 시도가 끝났습니다.","해당 방 진입 전 상태와 탄약으로 돌아갑니다.",
+                    "세 번 피격되어 이번 시도가 끝났습니다.","체력이 회복되고 해당 방의 진입 상태로 돌아갑니다.",
                     f"다음 연속 사망의 기본 비용: +{2**g.streak}세","4D 종료 비용은 사망 비용과 별도로 적용됩니다."],"Enter  이 방 다시 도전")
             elif g.state=="over" and g.death_finished:
                 self.panel("수명을 모두 사용했습니다",f"AGE {g.age}  /  40세 도달",[
@@ -761,17 +842,17 @@ class App:
             elif g.state=="won":
                 self.panel("ESCAPE COMPLETE",f"모든 방 섬멸 / 생존 나이 {g.age}세",[
                     f"방 {len(g.levels)}개 클리어   /   플레이 {int(g.elapsed//60)}분 {int(g.elapsed%60)}초",
-                    f"발사 {g.shots}발   /   전체 사망 {g.total_deaths}회","관제창을 파괴하고 사령관의 레이저를 멈췄습니다.",
+                    f"칼 투척 {g.knife_throws}회   /   전체 사망 {g.total_deaths}회","관제창을 파괴하고 사령관의 레이저를 멈췄습니다.",
                     "20세에 가까운 나이로 클리어해 보세요."],"Enter  새로운 플레이")
         if self.paused:self.panel("PAUSED","시간도 함께 멈춰 있습니다",["ESC를 누르면 이어서 플레이합니다.","F1을 누르면 조작과 규칙을 확인할 수 있습니다."],"ESC  계속하기")
         if self.help:
             self.panel("조작과 규칙","모든 화면은 2D로 구현됩니다",[
                 "2D: A/D 좌우·SPACE 점프 / 3D·4D: WASD 이동",
-                "마우스 조준 / 왼쪽 발사 / R 장전 (6발 / 합계 최대 42발)",
-                "2/3/4: 모드 전환   ·   E 상자 집기 / Q 던지기",
-                "4D: 휠 과거 선택·Enter 이동 / 각성 후 Z/X 공간 회전",
-                "4D 종료 +1세 / 연속 사망 +1, +2, +4… / 40세 종료",
-                "F 칼 투척·E 회수 / 80px 낙하 피해 / 회전 폭탄은 창문 공격"],"F1 또는 ESC  닫기")
+                "왼쪽 클릭·F 칼 투척 / 오른쪽 클릭·V 근접 공격",
+                "3D에서 C 칼 배치 / 2D에서 낙하 / E 칼·보급품 회수",
+                "Q 상자 투척 / G 수류탄 / 체력 3칸",
+                "검은 경계: 3D 낭떠러지 / 2D 파괴 가능한 벽",
+                "4D: 휠 선택·Enter 이동 / 각성 후 Z/X 회전"],"F1 또는 ESC  닫기")
 
     def screenshot(self, filename):
         """Capture our SDL framebuffer. No OS/UI automation is used here."""
@@ -798,7 +879,7 @@ class App:
             if not self.paused and not self.help and not self.args.smoke:
                 mx=int(p.SDLK_d in self.keys)-int(p.SDLK_a in self.keys)
                 my=int(p.SDLK_w in self.keys)-int(p.SDLK_s in self.keys)
-                self.game.tick(dt,(mx,my),self.world_mouse,self.mouse_down)
+                self.game.tick(dt,(mx,my),self.world_mouse)
             for event in self.game.events:
                 sound=self.sounds.get(event)
                 if sound and not self.muted:sound.play()
@@ -850,21 +931,21 @@ class App:
         press(p.SDLK_SPACE);check('space_does_not_jump_in_4d',self.game.player.vy==0)
         press(p.SDLK_RIGHT);press(p.SDLK_RETURN)
         check('enter_rewind_returns_3d',self.game.mode==3 and self.game.age==21 and self.game.player.x<before)
-        self.game.magazine=2;self.game.reserve=20
-        press(p.SDLK_r)
-        for _ in range(33):self.game.tick(.04)
-        check('key_r_reload',self.game.magazine==6 and self.game.reserve==16)
+        supply=self.game.supplies[0]
+        self.game.player.x,self.game.player.y=supply
+        press(p.SDLK_e);check('key_e_loots_grenades',self.game.grenade_stock==2)
+        press(p.SDLK_g);check('key_g_throws_grenade',self.game.grenade_stock==1 and bool(self.game.grenades))
         crate=self.game.crates[0];self.game.player.x=crate.x-55;self.game.player.y=crate.y
         press(p.SDLK_e);check('key_e_pickup',self.game.held is not None)
         press(p.SDLK_q);check('key_q_throw',self.game.held is None)
         mouse(p.SDL_MOUSEBUTTONDOWN,1050,420)
-        # A synthetic event may not grant desktop focus, so test the firing handler itself.
-        shot_aim=self.mouse
-        self.game.tick(.04,aim=shot_aim,firing=True)
         mouse(p.SDL_MOUSEBUTTONUP,1050,420)
-        if not (self.game.magazine==5 and shot_aim==(1050,420)):
-            raise AssertionError(f'mouse_aim_and_fire: ammo={self.game.magazine}, aim={shot_aim}, state={self.game.state}, reload={self.game.reload_left}, cooldown={self.game.shot_cooldown}')
-        check('mouse_aim_and_fire',True)
+        check('mouse_throws_knife',not self.game.knife_owned and self.game.knives[0].direct)
+        press(p.SDLK_e)
+        app_aim=self.camera.to_screen(self.game.player.x,self.game.player.y+120)
+        self.mouse=app_aim
+        press(p.SDLK_c)
+        check('key_c_places_knife',not self.game.knife_owned and not self.game.knives[0].direct)
         press(p.SDLK_F1);check('f1_help',self.help)
         press(p.SDLK_ESCAPE);check('escape_closes_help',not self.help)
         press(p.SDLK_ESCAPE);check('escape_pause',self.paused)
@@ -898,28 +979,13 @@ class App:
         self.game.player.moving=True;self.game.player.walk_distance=0;self.draw()
         first=self.player_motion
         self.game.player.walk_distance=33;self.draw()
-        check('walk_changes_leg_frame',first[0]=='walk_player' and self.player_motion!=first)
-        self.game.player.moving=False;self.game.magazine=2;press(p.SDLK_r);self.draw()
-        first=self.player_motion
-        self.game.reload_left=RELOAD_DURATION*.4;self.draw()
-        check('reload_changes_hand_frame',first[0]=='reload_player' and self.player_motion!=first)
-        self.game.player.moving=True;self.game.player.walk_distance=0;self.draw()
-        upper=self.player_layers['upper'];lower=self.player_layers['lower']
-        self.game.player.walk_distance=33;self.draw()
-        check('reload_walk_keeps_torso_and_changes_legs',
-              self.player_layers['upper']==upper and self.player_layers['lower']!=lower
-              and self.player_layers['lower'][0]=='walk_player')
-        self.game.set_mode(2);self.game.reload_left=0;self.game.player.moving=False
+        check('knife_sprites_animate_walk',first[0]=='knife_enemy' and self.player_motion!=first)
+        self.game.set_mode(2);self.game.player.moving=False
         self.mouse=(900,550);self.draw()
         up=self.player_layers
         self.mouse=(900,200);self.draw()
         check('two_d_torso_aims_up_and_down_without_turning_legs',
               up['angle']>0 and self.player_layers['angle']<0 and up['lower']==self.player_layers['lower'])
-        knife=type(self.game.player)(950,340,'knife',facing=4)
-        self.actor(knife,(600,340))
-        check('knife_uses_blade_art',self.last_enemy_art[0]=='knife_enemy')
-        knife.alive=False;knife.death_elapsed=.8;self.actor(knife,(600,340))
-        check('knife_death_keeps_blade_art',self.last_enemy_art[0]=='knife_enemy')
         self.verify_waist_connections(check)
         # Keep the new input/physics paths inside the packaged EXE self-test too.
         self.game.start();self.game.room_index=11;self.game.load_room()
@@ -940,7 +1006,7 @@ class App:
             if g.command_window.hp<36:break
         self.draw()
         check('gravity_counter_bomb_damages_glass',g.command_window.hp==30)
-        check('counter_bomb_preserves_ammunition',g.total_ammo==42)
+        check('counter_bomb_preserves_knife',g.knife_owned)
         press(p.SDLK_f);press(p.SDLK_f)
         check('f_throws_only_one_knife',len(g.knives)==1 and not g.knife_owned)
         g.knives[0].x,g.knives[0].y=g.player.x,g.player.y

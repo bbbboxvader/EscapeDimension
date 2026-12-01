@@ -18,13 +18,16 @@ class CommanderStageTests(unittest.TestCase):
         self.assertEqual(position,(boss.x,boss.y))
         self.assertFalse(g.bullets);self.assertFalse(g.grenades)
 
-    def test_player_bullet_chips_window_once_and_is_consumed(self):
+    def test_player_knife_chips_window_once_and_stays_recoverable(self):
         g=final_stage();x=(g.command_window.box[0]+g.command_window.box[2])/2
-        g.bullets=[Bullet(x,500,0,2000,'player')]
-        g.update_bullets(.05)
-        self.assertEqual(g.command_window.hp,35)
-        self.assertEqual(g.enemies[0].hp,35)
-        self.assertFalse(g.bullets)
+        g.player.x,g.player.y=x,430
+        g.throw_knife((x,700))
+        for _ in range(5):g.update_crates(.05)
+        self.assertEqual(g.command_window.hp,30)
+        self.assertEqual(g.enemies[0].hp,30)
+        self.assertFalse(g.knives[0].direct)
+        for _ in range(10):g.move_actor(g.player,0,10,.05)
+        self.assertTrue(g.pickup())
         self.assertIn('glass_hit',g.events)
 
     def test_glass_damage_states_accumulate_and_finish_shattered(self):
@@ -46,7 +49,7 @@ class CommanderStageTests(unittest.TestCase):
         for _ in range(3):g.tick(.05)
         self.assertEqual(g.state,'playing')
         g.tick(.05);g.tick(.01)
-        self.assertEqual(g.state,'dead')
+        self.assertEqual(g.player.hp,2)
 
     def test_all_four_sides_emit_in_first_four_waves(self):
         g=final_stage()
@@ -108,7 +111,7 @@ class CommanderStageTests(unittest.TestCase):
 
 class EliteSoldierTests(unittest.TestCase):
     def test_machinegun_has_a_telegraph_and_locks_aim_before_firing(self):
-        g=Game();g.start();g.grace=0;g.set_mode(3);e=Actor(800,300,'midboss',timer=.8)
+        g=Game();g.start();g.grace=0;g.set_mode(3);e=Actor(800,300,'midboss',timer=.8,sees_player=True)
         g.player=Actor(400,300);g.enemies=[e]
         g.update_boss(e,.02,400);self.assertTrue(e.winding);self.assertFalse(g.bullets)
         before=e.aim_x,e.aim_y;e.timer=.25;g.player.y=480
@@ -118,7 +121,7 @@ class EliteSoldierTests(unittest.TestCase):
 
     def test_machinegun_burst_freezes_in_four_d(self):
         g=Game();g.start();g.grace=0;g.set_mode(3);g.crates=[];g.obstacles=[]
-        e=Actor(800,300,'midboss',timer=0,aim_x=400,aim_y=324);g.enemies=[e];g.player=Actor(400,300)
+        e=Actor(800,300,'midboss',timer=0,aim_x=400,aim_y=324,sees_player=True);g.enemies=[e];g.player=Actor(400,300)
         g.update_boss(e,.02,400);g.set_mode(4)
         before=e.burst_left,e.burst_delay,e.timer
         for _ in range(10):g.tick(.02)

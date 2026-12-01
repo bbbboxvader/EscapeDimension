@@ -3,67 +3,83 @@ import unittest
 from math import hypot
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from core import Game, Actor, MAX_AMMO, MAGAZINE_SIZE, DEATH_DURATION
+from core import Game, Actor, Bullet, ENEMY_MAGAZINE, MAX_GRENADES
 
 
 def arena():
-    g=Game();g.start();g.crates=[];g.obstacles=[];g.ammo_pickups=[]
+    g=Game();g.start();g.crates=[];g.obstacles=[];g.supplies=[];g.seams=[]
     g.enemies=[Actor(1100,176,'sentry',timer=100)]
     g.grace=100
     return g
 
 
 class CombatChanges(unittest.TestCase):
-    def test_six_loaded_and_42_total_at_start_and_restart(self):
-        g=arena()
-        self.assertEqual((g.magazine,g.reserve,g.total_ammo),(6,36,42))
-        for _ in range(6):
-            g.shot_cooldown=0;self.assertTrue(g.shoot((900,300)))
-        self.assertFalse(g.shoot((900,300)))
-        g.start();self.assertEqual(g.total_ammo,42)
+    def test_player_survives_two_bullets_and_dies_on_the_third(self):
+        g=arena();g.set_mode(3);g.grace=0;g.player.x,g.player.y=600,300
+        for hp in (2,1,0):
+            g.bullets=[Bullet(555,324,900,0,'enemy')]
+            g.update_bullets(.05)
+            self.assertEqual(g.player.hp,hp)
+            self.assertEqual(g.player.alive,hp>0)
+            g.bullets=[Bullet(555,324,900,0,'enemy')]
+            g.update_bullets(.05)
+            self.assertEqual(g.player.hp,hp)
+            for _ in range(15):g.tick(.05)
+        self.assertEqual(g.state,'dead')
+        g.retry();self.assertEqual(g.player.hp,3)
 
-    def test_full_ammo_does_not_consume_pickup(self):
-        g=arena();g.ammo_pickups=[[g.player.x,g.player.y]]
-        g.tick(.02)
-        self.assertEqual(g.total_ammo,MAX_AMMO)
-        self.assertEqual(len(g.ammo_pickups),1)
+    def test_box_supplies_grenades_until_inventory_is_full(self):
+        g=arena();g.supplies=[(g.player.x+35,g.player.y)];g.grenade_stock=MAX_GRENADES
+        self.assertFalse(g.pickup())
+        self.assertTrue(g.throw_grenade((350,300)))
+        self.assertTrue(g.pickup())
+        self.assertEqual(g.grenade_stock,MAX_GRENADES)
+        self.assertFalse(g.supplies)
+        self.assertIs(g.grenades[0].source,g.player)
 
-    def test_partial_pickup_caps_total_at_42(self):
-        g=arena();g.magazine=2;g.reserve=35
-        g.ammo_pickups=[[g.player.x,g.player.y]];g.tick(.02)
-        self.assertEqual((g.magazine,g.reserve,g.total_ammo),(2,40,42))
-        self.assertEqual(g.ammo_pickups,[])
-        self.assertTrue(g.reload())
-        for _ in range(70):g.tick(.02)
-        self.assertEqual((g.magazine,g.reserve),(6,36))
+    def test_direct_throw_defeats_both_near_and_distant_targets(self):
+        for distance in (45,1350):
+            g=arena();g.set_mode(3);g.player.x,g.player.y=155,300
+            victim=Actor(155+distance,300,'midboss');g.enemies=[victim]
+            self.assertTrue(g.throw_knife((victim.x,324)))
+            for _ in range(80):g.tick(.02)
+            self.assertFalse(victim.alive)
+            self.assertFalse(g.knife_owned)
 
-    def test_two_d_aims_up_and_down_while_facing_left_or_right(self):
-        g=arena()
-        for x,side in ((900,0),(100,4)):
-            for y in (170,600):
-                g.shot_cooldown=0;g.shoot((x,y))
-                if y>g.player.y+24:
-                    self.assertGreater(g.bullets[-1].vy,0)
-                else:
-                    self.assertLess(g.bullets[-1].vy,0)
-                self.assertEqual(g.player.facing,side)
+    def test_close_attack_respects_cover(self):
+        g=arena();g.set_mode(3);g.player.x,g.player.y=500,300
+        victim=Actor(565,300,'sentry');g.enemies=[victim]
+        g.obstacles=[(530,280,535,395)]
+        self.assertTrue(g.melee((565,324)));self.assertTrue(victim.alive)
+        g.obstacles=[]
+        for _ in range(10):g.tick(.05)
+        self.assertTrue(g.melee((565,324)))
+        self.assertFalse(victim.alive);self.assertTrue(g.knife_owned)
 
-    def test_free_modes_can_shoot_vertically(self):
-        for mode in (3,4):
-            g=arena();g.set_mode(mode)
-            g.shoot((g.player.x,600))
-            self.assertAlmostEqual(g.bullets[-1].vx,0)
-            self.assertGreater(g.bullets[-1].vy,0)
-            self.assertEqual(g.player.facing,2)
+    def test_guard_only_fires_inside_a_visible_cone(self):
+        g=arena();g.set_mode(3);g.grace=0;g.player.x,g.player.y=500,300
+        e=Actor(740,300,'sentry',timer=0);g.enemies=[e]
+        g.update_enemies(.02);self.assertFalse(g.bullets)
+        e.look_angle=3.141592653589793
+        g.obstacles=[(650,270,675,400)]
+        g.update_enemies(.02);self.assertFalse(g.bullets)
+        g.obstacles=[]
+        g.update_enemies(.02)
+        self.assertEqual(len(g.bullets),1)
+        self.assertAlmostEqual(hypot(g.bullets[0].vx,g.bullets[0].vy),320)
 
-    def test_enemy_bullet_speed_increases_with_room(self):
-        for index in range(5):
-            g=arena();g.room_index=index;g.grace=0
-            g.enemies=[Actor(900,176,'sentry',timer=0,aim_x=155,aim_y=200,winding=True)]
-            g.update_enemies(.01)
-            bullet=g.bullets[-1]
-            self.assertAlmostEqual(hypot(bullet.vx,bullet.vy),320+25*index)
-            self.assertIn(g.enemies[0].facing,(0,4))
+    def test_guard_reloads_every_36_shots_with_unlimited_reserve(self):
+        g=arena();g.set_mode(3);g.grace=0;g.player.x,g.player.y=500,300
+        e=Actor(740,300,'sentry',timer=0,facing=4);g.enemies=[e]
+        for _ in range(2):
+            for _ in range(ENEMY_MAGAZINE):
+                e.timer=0;g.update_enemies(.02)
+            self.assertEqual(e.ammo,0)
+            count=len(g.bullets)
+            for _ in range(30):g.update_enemies(.05)
+            self.assertEqual(len(g.bullets),count)
+            for _ in range(10):g.update_enemies(.05)
+            self.assertEqual(e.ammo,ENEMY_MAGAZINE)
 
     def test_walk_phase_advances_only_with_actual_ground_motion(self):
         g=arena();before=g.player.walk_distance;g.tick(.04,(1,0))
@@ -90,8 +106,7 @@ class CombatChanges(unittest.TestCase):
         g.tick(.04,(1,0))
         self.assertGreater(enemy.death_elapsed,0)
 
-    def test_reload_clock_and_motion_progress_freeze_in_four_d(self):
-        g=arena();g.magazine=2;g.reload();g.set_mode(4)
-        before=g.reload_left;g.tick(.05)
-        self.assertEqual(g.reload_left,before)
-        g.tick(.05,(1,0));self.assertLess(g.reload_left,before)
+    def test_enemy_reload_clock_freezes_in_four_d(self):
+        g=arena();g.grace=0;e=g.enemies[0];e.reload_left=1;g.set_mode(4)
+        g.tick(.05);self.assertEqual(e.reload_left,1)
+        g.tick(.05,(1,0));self.assertLess(e.reload_left,1)

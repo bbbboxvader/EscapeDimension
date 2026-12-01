@@ -28,7 +28,7 @@ def capture(name):
 try:
     chapter(5);g=app.game;boss=next(e for e in g.enemies if e.kind=='midboss')
     g.enemies=[boss];g.grace=0;g.player.x,g.player.y=boss.x-350,280
-    boss.timer=0;boss.aim_x,boss.aim_y=g.player.x,g.player.y+24
+    boss.timer=0;boss.aim_x,boss.aim_y=g.player.x,g.player.y+24;boss.sees_player=True
     g.update_boss(boss,.02,350);app.ui_time=0
     capture('elite-machinegun')
     check('elite_uses_machinegun_burst',boss.burst_left>0 and any(b.style=='machinegun' for b in g.bullets))
@@ -53,21 +53,20 @@ try:
     chapter(11);g=app.game;g.grace=100
     capture('commander-glass-intact')
     l,b,r,t=g.command_window.box;aim=app.camera.to_screen((l+r)/2,(b+t)/2)
-    click(*aim,p.SDL_MOUSEBUTTONDOWN)
-    seen={0};previous=g.command_window.hp
-    # Isolate the shoot/reload/glass input path; laser damage is tested separately.
-    for frame in range(1600):
-        if not g.magazine and g.reload_left<=0:g.reload()
-        g.tick(.025,aim=app.world_mouse,firing=app.mouse_down)
-        check_delta=previous-g.command_window.hp
-        if check_delta:check('each_window_hit_removes_one_point_'+str(g.command_window.hp),check_delta==1)
+    seen={0}
+    g.player.x,g.player.y=(l+r)/2,b-66
+    # Isolate SDL knife inputs here. The playable boss check uses normal hazards.
+    for _ in range(6):
+        while g.knife_throw_left>0:g.tick(.025)
         previous=g.command_window.hp
+        click(*aim,p.SDL_MOUSEBUTTONDOWN)
+        for _ in range(8):g.tick(.025)
+        check('window_hit_removes_six_points_'+str(g.command_window.hp),previous-g.command_window.hp==6)
         state=g.command_window.damage_stage
         if state not in seen:
             seen.add(state);capture('commander-glass-'+str(state))
-        if not g.command_window.hp:break
-    click(*aim,p.SDL_MOUSEBUTTONUP)
-    check('actual_mouse_fire_and_reload_break_window',g.command_window.hp==0 and g.shots>=36)
+        if g.command_window.hp:key(p.SDLK_e)
+    check('actual_mouse_throw_and_recovery_break_window',g.command_window.hp==0 and g.knife_throws==6)
     check('all_four_glass_render_states_used',seen=={0,1,2,3})
     check('broken_window_stops_all_lasers',not g.lasers and not g.enemies[0].alive)
     key(p.SDLK_RETURN);check('enter_after_glass_break_finishes_campaign',g.state=='won')

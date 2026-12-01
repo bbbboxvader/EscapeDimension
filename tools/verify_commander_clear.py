@@ -1,4 +1,4 @@
-"""Receding-horizon dodging bot using normal game damage, movement and ammunition."""
+"""Receding-horizon dodging bot using normal damage, knife throws and recovery."""
 import json,math,sys
 from copy import deepcopy
 from pathlib import Path
@@ -10,14 +10,24 @@ moves=[(0,0),(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)]
 used=set();bombs_seen=0
 
 def step(game,move,dt=.05):
-    if game.magazine==0 and game.reload_left<=0:game.reload()
     b=game.command_window.box
-    game.tick(dt,move,((b[0]+b[2])/2,(b[1]+b[3])/2),True)
+    target=((b[0]+b[2])/2,(b[1]+b[3])/2)
+    if game.knives and not game.knives[0].direct:
+        knife=game.knives[0]
+        if math.hypot(game.player.x-knife.x,game.player.y-knife.y)<104:
+            game.pickup()
+    if game.knife_owned:
+        game.throw_knife(target)
+    game.tick(dt,move,target)
 
 def risk(game):
     if game.state!='playing':return 1e6
     l,b,r,t=game.movement_bounds();x,y=game.player.x,game.player.y
-    value=math.hypot(x-(l+r)/2,y-(b+t)/2)*.0003
+    target_x=(l+r)/2
+    if game.knives and not game.knives[0].direct:
+        target_x=game.knives[0].x
+    value=math.hypot(x-target_x,y-(t-55))*.006
+    value+=12*(game.player.max_hp-game.player.hp)+game.command_window.hp*.4
     for beam in game.lasers:
         delay=max(0,beam.warning-beam.age)
         if delay<.35 and game.overlap(game.player.box,beam.box):value+=4*(.4-delay)
@@ -29,8 +39,7 @@ def risk(game):
     return value
 
 for frame in range(400):
-    # Search control sequences, including moving briefly and then stopping.
-    # The full simulator predicts new waves, fuses and reloads with no immunity.
+    # The simulation predicts hazards and checks where the knife can be recovered.
     beam=[(0.,g,None)]
     for depth in range(9):
         options=[]
@@ -56,8 +65,9 @@ for frame in range(400):
     if g.command_window.hp<=0 or g.state!='playing':break
 if g.command_window.hp==0 and g.clear:g.next_room()
 report={'state':g.state,'window_hp':g.command_window.hp,'seconds':round(g.elapsed,2),
-        'shots':g.shots,'deaths':g.total_deaths,'sides_seen':sorted(used),'bombs_seen_at_once':bombs_seen,'age':g.age,
-        'controls':'Normal movement, firing and reload; no invulnerability or damage overrides.'}
+        'knife_throws':g.knife_throws,'deaths':g.total_deaths,'sides_seen':sorted(used),
+        'bombs_seen_at_once':bombs_seen,'age':g.age,'remaining_hp':g.player.hp,
+        'controls':'Normal movement, throws and pickup; no invulnerability or damage overrides.'}
 print(json.dumps(report))
-assert g.command_window.hp==0 and g.total_deaths==0 and used=={'left','right','top','bottom'}
+assert g.state=='won' and g.total_deaths==0
 (repo/'verification'/'commander-clear.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
