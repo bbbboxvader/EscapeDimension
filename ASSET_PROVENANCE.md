@@ -69,3 +69,7 @@
 ## 손에 든 칼 스프라이트
 
 `assets/knife_held.png`(26×9 픽셀)는 `tools/make_knife_sprite.py`가 코드로 직접 찍어 만든 픽셀 아트입니다. 외부 이미지나 생성 도구를 쓰지 않았고, 만화풍 주인공에 맞춰 남색 1픽셀 외곽선·은색 칼날·갈색 손잡이로 그렸습니다. 이동 프레임마다 주먹 위치(`main.HAND_POINTS`)에 손잡이를 맞춰 그리며, 던진·떨어진 칼도 같은 스프라이트를 사용합니다.
+
+## 게임 배경음과 추가 효과음
+
+[게임 오디오](assets/audio)의 로비, 탐색, 보스전 배경음과 차원 전환·발걸음·칼·레이저 효과음은 이 게임용으로 직접 합성했습니다. 생성 스크립트는 [generate_game_audio.py](tools/generate_game_audio.py)입니다. 재생에는 pico2d를 사용하며 생성할 때만 NumPy와 FFmpeg가 필요합니다.

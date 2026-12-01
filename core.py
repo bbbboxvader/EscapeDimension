@@ -397,7 +397,7 @@ class Game:
             bomb.redirected=True;bomb.redirect_count+=1
         for obj in self.crates+self.knives:obj.fall_distance=0
         self.stabilize_rotation()
-        self.events.append('switch')
+        self.events.append('rotate')
 
     @gravity_frame
     def stabilize_rotation(self):
@@ -493,6 +493,7 @@ class Game:
         self.view_turn=0
         self.awakened=self.awakened or self.room_index>=6
         self.player = Actor(*self.room.get("spawn", [160, 176]))
+        self.footstep_distance = 0.
         self.enemies = [Actor(float(e[0]), float(e[1]), e[2], timer=FIRE_WINDUP+(i%3)*.15, facing=4, alerted=False,
                               home_x=float(e[0]), patrol_dir=-1 if i%2 else 1,
                               ammo=GRENADE_VOLLEY if e[2]=='grenadier' else ENEMY_MAGAZINE)
@@ -699,6 +700,7 @@ class Game:
             if self.state != "playing":
                 return False
         self.mode = mode
+        self.footstep_distance = 0.
         for actor in [self.player]+self.enemies:actor.body_turn=self.view_turn;actor.fall=0
         for obj in self.crates+self.knives:obj.fall_distance=0
         if self.gravity_lock:
@@ -771,6 +773,7 @@ class Game:
         self.mode = 3
         self.time_left = 0.0
         self.time_frozen = False
+        self.footstep_distance = 0.
         self.age_up(1)
         self.events.append("switch")
 
@@ -836,7 +839,7 @@ class Game:
         nearby_knives=[k for k in self.knives if hypot(k.x-self.player.x,k.y-self.player.y)<104]
         if not self.knife_owned and nearby_knives:
             self.knives.remove(min(nearby_knives,key=lambda k:hypot(k.x-self.player.x,k.y-self.player.y)))
-            self.knife_owned=True;self.events.append('pickup');self.message('칼 회수 / F 투척');return True
+            self.knife_owned=True;self.events.append('knife_pickup');self.message('칼 회수 / F 투척');return True
         if self.grenade_stock < MAX_GRENADES:
             for supply in self.supplies:
                 if hypot(supply[0]-self.player.x,supply[1]-self.player.y)<100 and not self.blocked(
@@ -945,7 +948,7 @@ class Game:
             self.knives.append(ThrownKnife(x,y,dx*960,dy*960,direct=True,path=[(x,y)]))
             self.knife_throws+=1
             self.knife_owned=False
-            self.events.append('throw')
+            self.events.append('knife_throw')
         else:
             end=(x+dx*76,y+dy*76)
             self.knife_contact(x,y,*end)
@@ -1021,6 +1024,8 @@ class Game:
                 fall, actor.fall = actor.fall, 0.0
                 if fall >= FALL_TIERS[0]:
                     self.fall_damage(actor, sum(fall >= tier for tier in FALL_TIERS))
+                elif actor is self.player and actor.alive and fall >= 6:
+                    self.events.append("land")
         distance = hypot(actor.x-before_x, 0 if gravity else actor.y-before_y)
         actor.moving = distance > .001
         if actor.moving:
@@ -1681,7 +1686,7 @@ class Game:
             else:
                 self.boss_shift=('turn',-1 if dx>0 else 1)
             self.shift_warning=1.0
-            self.events.append('laser_charge')
+            self.events.append('boss_shift_warning')
 
     def apply_boss_shift(self):
         if not self.pending_shift:
@@ -1778,7 +1783,7 @@ class Game:
                 if lock.travel==1:
                     lock.opened=True
                     self.message('추가 압력판에 닿았습니다 / 2D에서 문을 통과하세요')
-                    self.events.append('clear')
+                    self.events.append('gate_open')
             if lock.opened and self.player.box[0]>=lock.gate[2]:
                 lock.passed=True
         elif lock.travel>0:
@@ -1846,7 +1851,16 @@ class Game:
             mx, my = mx/length, my/length
         before = self.player.x, self.player.y
         travel=ROLL_SPEED*min(dt,self.roll_left) if rolling else self.speed*dt
+        walked = self.player.walk_distance
         self.move_actor(self.player,mx*travel,my*travel,dt,self.mode==2)
+        distance = self.player.walk_distance - walked
+        if rolling:
+            self.footstep_distance = 0.
+        elif distance > 0 and self.player.alive and (self.mode != 2 or self.grounded):
+            self.footstep_distance += distance
+            if self.footstep_distance >= 58:
+                self.footstep_distance -= 58
+                self.events.append("step_metal" if self.mode == 2 else "step_floor")
         self.update_player_look(dt,aim)
         if self.over_pit():
             self.fall_into_pit()

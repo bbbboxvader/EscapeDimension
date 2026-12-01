@@ -44,6 +44,7 @@ from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
 from camera import Camera, VIEW_LEFT, VIEW_BOTTOM, VIEW_RIGHT, VIEW_TOP
 from checkpoint import Checkpoint, CheckpointStore
 from intro import IntroPlayer
+from game_audio import GameAudio
 from space import turn_point
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -132,18 +133,7 @@ class App:
         self.text_cache = {}
         self.mesh_cache = {}
         self.mesh_indices = {}
-        self.sounds = {}
-        if api.audio_on:
-            for name in ("shot","switch","hit","death","reload","pickup","clear","rewind","enemy_shot","win","throw","grenade","explosion","machinegun","glass_hit","glass_break","laser_charge","laser_fire"):
-                f = ASSETS/(name+".wav")
-                if f.exists():
-                    self.sounds[name] = p.load_wav(str(f))
-                    self.sounds[name].set_volume(28 if name == "shot" else 36)
-            if 'throw' in self.sounds:
-                self.sounds['roll']=self.sounds['throw']
-                self.sounds['swing']=self.sounds['throw']
-                self.sounds['recall']=self.sounds['throw']
-                self.sounds['spring']=self.sounds['throw']
+        self.audio = GameAudio(ASSETS, api.audio_on)
         rng = random.Random(3)
         self.grain = [(rng.randrange(0,WIDTH),rng.randrange(0,HEIGHT),rng.choice((230,235,240))) for _ in range(420)]
         def points(pairs):
@@ -191,7 +181,19 @@ class App:
         else:
             self.saved_game=checkpoint
 
+    def start_cutscene(self, cutscene):
+        self.audio.suspend()
+        cutscene.start(api.audio_on, volume=0 if self.muted else 58)
+
+    def toggle_mute(self):
+        self.muted = not self.muted
+        self.audio.set_muted(self.muted)
+        for cutscene in (self.intro, self.ending):
+            if cutscene.active and cutscene.music:
+                cutscene.music.set_volume(0 if self.muted else 58)
+
     def activate_menu(self):
+        self.audio.effect("menu_confirm", self.ui_time)
         if self.menu=='home':
             if self.menu_focus==0:
                 self.menu, self.menu_focus='campaign',0
@@ -204,7 +206,7 @@ class App:
             self.campaign_active=False
             self.start_game()
         elif self.menu_focus==0:
-            self.intro.start(api.audio_on and not self.muted)
+            self.start_cutscene(self.intro)
         elif self.menu_focus==2:
             self.menu,self.menu_focus='chapters',self.selected_chapter
         elif self.saved_game:
@@ -230,13 +232,13 @@ class App:
     def start_ending_if_won(self):
         if self.game.state!='won' or self.ending_played:
             return False
-        self.ending.start(api.audio_on and not self.muted)
+        self.start_cutscene(self.ending)
         self.ending_played=True
         self.game.events[:]=[event for event in self.game.events if event!='win']
         return True
 
     def preview_ending(self):
-        self.ending.start(api.audio_on and not self.muted)
+        self.start_cutscene(self.ending)
         self.ending_preview=True
         self.keys.clear()
 
@@ -272,6 +274,7 @@ class App:
         self.menu,self.menu_focus='home',0
 
     def menu_key(self, key):
+        old_focus = self.menu_focus
         if key==p.SDLK_ESCAPE:
             if self.help:
                 self.help=False
@@ -283,8 +286,6 @@ class App:
                 self.running=False
         elif key==p.SDLK_F1:
             self.help=not self.help
-        elif key==p.SDLK_m:
-            self.muted=not self.muted
         elif not self.help:
             if key==p.SDLK_RETURN:
                 self.activate_menu()
@@ -297,6 +298,9 @@ class App:
                 self.menu_focus=(self.menu_focus-1)%len(MENU_CENTERS)
             elif key in (p.SDLK_DOWN,p.SDLK_s):
                 self.menu_focus=(self.menu_focus+1)%len(MENU_CENTERS)
+
+        if self.menu_focus != old_focus and key != p.SDLK_RETURN:
+            self.audio.effect("menu_move", self.ui_time)
 
     def menu_box(self, index):
         if self.menu=='chapters':
@@ -645,6 +649,10 @@ class App:
                 was_down=event.key in self.keys
                 self.keys.add(event.key)
                 key=event.key
+                if key == p.SDLK_m:
+                    if not was_down:
+                        self.toggle_mute()
+                    continue
                 if self.ending_preview:
                     if key==p.SDLK_ESCAPE and not was_down:
                         self.finish_ending_playback()
@@ -673,8 +681,6 @@ class App:
                         self.pause_focus=0
                     else:
                         self.return_to_title()
-                elif key==p.SDLK_m:
-                    self.muted=not self.muted
                 elif key==p.SDLK_F1:
                     self.help=not self.help
                 elif self.paused and not self.help and key in (p.SDLK_LEFT,p.SDLK_RIGHT,p.SDLK_UP,p.SDLK_DOWN,
@@ -712,8 +718,9 @@ class App:
                 self.mouse=(event.x,HEIGHT-event.y)
                 if self.game.state=='title' and not self.intro.active and not self.ending_preview and not self.help:
                     button=self.menu_button_at(self.mouse)
-                    if button is not None:
-                        self.menu_focus=button
+                    if button is not None and button != self.menu_focus:
+                        self.menu_focus = button
+                        self.audio.effect("menu_move", self.ui_time)
                 elif self.paused and not self.help:
                     button=self.pause_button_at(self.mouse)
                     if button is not None:self.pause_focus=button
@@ -1562,9 +1569,8 @@ class App:
             self.juice(self.game.events,now-self._last_frame if hasattr(self,'_last_frame') else 0)
             self._last_frame=now
             self.save_checkpoint()
-            for event in self.game.events:
-                sound=self.sounds.get(event)
-                if sound and not self.muted:sound.play()
+            self.audio.update(self.game, self.ui_time, cinematic=self.intro.active or self.ending.active,
+                              quiet=self.paused or self.help)
             self.game.events.clear()
             self.draw()
             if self.args.smoke and frames==3:
@@ -1575,6 +1581,7 @@ class App:
         self.motion_atlases.clear()
         self.intro.stop()
         self.ending.stop()
+        self.audio.close()
         del self.atlas,self.characters,self.special_enemies,self.elite_gunner,self.commander_art
         p.close_canvas()
 
@@ -1838,6 +1845,7 @@ class App:
         self.motion_atlases.clear()
         self.intro.stop()
         self.ending.stop()
+        self.audio.close()
         del self.atlas,self.characters,self.special_enemies,self.elite_gunner,self.commander_art;p.close_canvas()
 
     def verify_waist_connections(self, check):

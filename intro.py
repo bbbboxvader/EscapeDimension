@@ -20,13 +20,13 @@ class IntroPlayer:
         self.sheet_number = -1
         self.music = None
 
-    def start(self, audio):
+    def start(self, audio, volume=58):
         self.stop()
         self.elapsed = 0.
         self.load_sheet(0)
         if audio:
             self.music = p.load_music(str(self.directory/self.audio_name))
-            self.music.set_volume(58)
+            self.music.set_volume(volume)
             self.music.play(0)
         self.active = True
 
