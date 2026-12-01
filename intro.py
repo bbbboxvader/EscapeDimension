@@ -1,4 +1,4 @@
-"""Play the packaged storyboard with the same SDL renderer as gameplay."""
+"""Play a packaged cutscene with the same SDL renderer as gameplay."""
 import json
 
 import pico2d as p
@@ -9,7 +9,10 @@ class IntroPlayer:
         self.directory = directory
         spec = json.loads((directory/'frames.json').read_text(encoding='utf-8'))
         self.fps, self.frames = spec['fps'], spec['frames']
-        self.tile, self.columns, self.rows = spec['tile'], spec['columns'], spec['rows']
+        self.tile_width = spec.get('tile_width') or spec['tile']
+        self.tile_height = spec.get('tile_height') or spec['tile']
+        self.columns, self.rows = spec['columns'], spec['rows']
+        self.audio_name = spec.get('audio', 'intro.ogg')
         self.duration = self.frames/self.fps
         self.elapsed = 0.
         self.active = False
@@ -22,7 +25,7 @@ class IntroPlayer:
         self.elapsed = 0.
         self.load_sheet(0)
         if audio:
-            self.music = p.load_music(str(self.directory/'intro.ogg'))
+            self.music = p.load_music(str(self.directory/self.audio_name))
             self.music.set_volume(58)
             self.music.play(0)
         self.active = True
@@ -40,10 +43,11 @@ class IntroPlayer:
             self.sheet = p.load_image(str(self.directory/f'sheet-{number:02d}.jpg'))
             self.sheet_number = number
 
-    def draw(self, x, y, size):
+    def draw(self, x, y, width, height=None):
         index = min(self.frames-1, int(self.elapsed*self.fps))
         page, frame = divmod(index, self.columns*self.rows)
         row, col = divmod(frame, self.columns)
         self.load_sheet(page)
-        self.sheet.clip_draw(col*self.tile, (self.rows-1-row)*self.tile,
-                             self.tile, self.tile, x, y, size, size)
+        self.sheet.clip_draw(col*self.tile_width, (self.rows-1-row)*self.tile_height,
+                             self.tile_width, self.tile_height, x, y, width,
+                             width if height is None else height)

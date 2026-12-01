@@ -66,7 +66,7 @@ class App:
         self.campaign_active = False
         self.checkpoint_player = None
         save_path = None
-        if not (args.smoke or getattr(args,'self_test',False)):
+        if not (args.smoke or getattr(args,'self_test',False) or getattr(args,'ending',False)):
             base = Path(os.environ['LOCALAPPDATA']) if os.environ.get('LOCALAPPDATA') else Path.home()
             save_path = base/'EscapeDimension'/'checkpoint.json'
         self.checkpoints = CheckpointStore(save_path, len(self.game.levels))
@@ -94,6 +94,8 @@ class App:
         self.hazard_art = {name:p.load_image(str(ASSETS/'hazards'/(name+'.png')))
                            for name in ('wall','beam','bomb','blast')}
         self.intro = IntroPlayer(ASSETS/'intro')
+        self.ending = IntroPlayer(ASSETS/'ending')
+        self.ending_played = False
         self.motion_atlases = {'idle':self.characters}
         self.motion_atlases['elite']=self.elite_gunner
         for name in ('walk_player','walk_enemy','reload_player','death_both','knife_enemy'):
@@ -131,8 +133,12 @@ class App:
                 self.game.set_mode(4)
                 self.game.tick(.001)
         if getattr(args,'chapter',None) and not args.smoke:self.start_game()
+        if getattr(args,'ending',False):
+            self.game.state='won'
+            self.start_ending_if_won()
 
     def start_game(self):
+        self.ending_played = False
         self.game.start()
         if self.selected_chapter:
             self.game.room_index=self.selected_chapter
@@ -179,6 +185,27 @@ class App:
         self.intro.elapsed+=dt
         if self.intro.elapsed>=self.intro.duration:
             self.finish_intro()
+
+    def start_ending_if_won(self):
+        if self.game.state!='won' or self.ending_played:
+            return False
+        self.ending.start(api.audio_on and not self.muted)
+        self.ending_played=True
+        self.game.events[:]=[event for event in self.game.events if event!='win']
+        return True
+
+    def advance_ending(self, dt):
+        if self.ending.active:
+            self.ending.elapsed+=dt
+            if self.ending.elapsed>=self.ending.duration:
+                self.ending.stop()
+
+    def return_from_ending(self):
+        self.game.state='title'
+        self.ending_played=False
+        self.campaign_active=False
+        self.checkpoint_player=None
+        self.menu,self.menu_focus='home',0
 
     def menu_key(self, key):
         if key==p.SDLK_ESCAPE:
@@ -455,6 +482,12 @@ class App:
                 was_down=event.key in self.keys
                 self.keys.add(event.key)
                 key=event.key
+                if self.ending_played and self.game.state=='won':
+                    if key==p.SDLK_ESCAPE and self.ending.active and not was_down:
+                        self.ending.stop()
+                    elif key in (p.SDLK_RETURN,p.SDLK_ESCAPE) and not self.ending.active and not was_down:
+                        self.return_from_ending()
+                    continue
                 if self.intro.active:
                     if key==p.SDLK_ESCAPE and not was_down:
                         self.finish_intro()
@@ -483,7 +516,9 @@ class App:
                         if self.game.death_finished:self.game.retry()
                     elif not self.paused and not self.help:
                         if self.game.mode==4: self.game.rewind()
-                        elif self.game.clear: self.game.next_room()
+                        elif self.game.clear:
+                            self.game.next_room()
+                            self.start_ending_if_won()
                 elif self.game.state=="playing" and not self.paused and not self.help:
                     if key in (p.SDLK_2,p.SDLK_3,p.SDLK_4): self.game.set_mode(key-p.SDLK_0)
                     elif key==p.SDLK_SPACE and not was_down: self.game.jump()
@@ -1060,6 +1095,15 @@ class App:
         self.text('Esc  건너뛰기',1043,52,18,(193,210,229))
 
     def draw(self):
+        if self.ending_played and self.game.state=='won':
+            SDL_SetRenderDrawColor(api.renderer,5,8,15,255)
+            SDL_RenderClear(api.renderer)
+            if self.ending.active:
+                self.ending.draw(WIDTH/2,HEIGHT/2,WIDTH,WIDTH*9/16)
+                self.text('Esc  건너뛰기',WIDTH-144,20,14,(144,159,176))
+            else:
+                self.text('Enter  메인 메뉴',WIDTH/2-70,64,16,(160,177,195))
+            return
         if self.intro.active:
             self.draw_intro()
             return
@@ -1144,12 +1188,15 @@ class App:
             self.events()
             if self.intro.active:
                 self.advance_intro(elapsed)
+            elif self.ending.active:
+                self.advance_ending(elapsed)
             elif self.game.state!='title' and not self.paused and not self.help and not self.args.smoke:
                 move,aim=self.move_direction(),self.world_mouse
                 while dt>0:
                     step=min(dt,1/60)
                     self.game.tick(step,move,aim)
                     dt-=step
+            self.start_ending_if_won()
             self.save_checkpoint()
             for event in self.game.events:
                 sound=self.sounds.get(event)
@@ -1163,6 +1210,7 @@ class App:
             time.sleep(.002)
         self.motion_atlases.clear()
         self.intro.stop()
+        self.ending.stop()
         del self.atlas,self.characters,self.special_enemies,self.elite_gunner,self.commander_art
         p.close_canvas()
 
@@ -1353,6 +1401,24 @@ class App:
         for _ in range(45):g.tick(.02)
         press(p.SDLK_RETURN)
         check('retry_keeps_awakening_resets_view',g.awakened and g.view_turn==0 and g.state=='playing')
+        g.damage_window(g.command_window.hp)
+        g.tick(.02)
+        press(p.SDLK_RETURN)
+        check('final_clear_enters_ending',g.state=='won' and self.ending.active)
+        self.advance_ending(self.ending.duration-.1)
+        self.draw()
+        check('ending_draws_final_frame_sheet',self.ending.sheet_number
+              == (self.ending.frames-1)//(self.ending.columns*self.ending.rows))
+        self.advance_ending(.2)
+        check('ending_completes_once',not self.ending.active and not self.start_ending_if_won())
+        press(p.SDLK_RETURN)
+        check('ending_returns_to_title',g.state=='title' and not self.ending_played)
+        g.state='won'
+        self.start_ending_if_won()
+        press(p.SDLK_ESCAPE)
+        check('ending_can_be_skipped',not self.ending.active and g.state=='won')
+        press(p.SDLK_RETURN)
+        check('skipped_ending_returns_to_title',g.state=='title')
         self.game.start()
         self.draw()
         if self.args.capture:self.screenshot(self.args.capture)
@@ -1361,6 +1427,7 @@ class App:
         if self.args.test_report:Path(self.args.test_report).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
         self.motion_atlases.clear()
         self.intro.stop()
+        self.ending.stop()
         del self.atlas,self.characters,self.special_enemies,self.elite_gunner,self.commander_art;p.close_canvas()
 
     def verify_waist_connections(self, check):
@@ -1407,6 +1474,7 @@ def main():
     parser.add_argument('--smoke-scene',choices=['title','2d','3d','4d','directions','motions'],default='4d')
     parser.add_argument('--smoke-room',type=int,choices=range(1,13),default=1)
     parser.add_argument('--chapter',type=int,choices=range(1,13),help='Start directly in a selected chapter')
+    parser.add_argument('--ending',action='store_true',help='Preview the ending cutscene')
     parser.add_argument('--capture',help='Save smoke-test framebuffer to PNG')
     parser.add_argument('--self-test',action='store_true',help='Run real SDL input integration tests')
     parser.add_argument('--test-report',help='Write input test report JSON')

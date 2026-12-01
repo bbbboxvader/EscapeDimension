@@ -1,0 +1,9 @@
+{
+  "fps": 12,
+  "columns": 4,
+  "rows": 5,
+  "frames": 336,
+  "tile_width": 640,
+  "tile_height": 360,
+  "audio": "ending.ogg"
+}

@@ -1,5 +1,9 @@
 # 이미지와 소리 출처
 
+## 5차원 엔딩 컷신
+
+관제창 파괴부터 실험 의자의 1인칭 시점까지 실사풍 컷 8장을 OpenAI 내장 ImageGen으로 만들었습니다. [생성 프롬프트](assets/ending/prompts.md)에 인물과 장면의 참고 자료를 기록했습니다. 직접 합성한 효과음과 자막을 붙여 편집했고, `python tools/pack_intro.py <영상 경로> --ending --ffmpeg <FFmpeg 경로>`로 게임 내 프레임과 오디오를 제작했습니다.
+
 ## 격리시설 벽·레이저·폭탄과 시작 컷신
 
 내장 ImageGen으로 콘크리트 보안 벽, 레이저 빔, 폭탄 및 폭발 이미지를 제작했습니다. [에셋](assets/hazards) · [생성 프롬프트](assets/facility-hazards.prompt.txt)

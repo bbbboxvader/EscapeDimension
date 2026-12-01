@@ -6,7 +6,7 @@
 
 ![만화풍 칼 모션 미리보기](docs/cartoon-knife-motion.gif)
 
-[최신 Windows 실행 ZIP](releases/EscapeDimension-cartoon-win.zip)
+[최신 Windows 실행 ZIP](releases/EscapeDimension-ending-win.zip)
 
 ## 게임 개요
 
@@ -31,6 +31,7 @@
 [시작 화면과 새 에셋 미리보기](docs/start-menu-and-hazards.jpg)
 
 - 새 게임은 관찰실 각성 컷신으로 시작합니다. 약 18초 뒤 1챕터로 넘어가며, 컷신 중 Esc로 건너뛸 수 있습니다.
+- 12챕터에서 관제창을 파괴한 뒤 Enter를 누르면 28초짜리 엔딩 컷신이 재생됩니다. Esc로 건너뛰고 Enter로 메인 메뉴에 돌아갈 수 있습니다.
 - 챕터 입구에서 자동 저장합니다. 이어하기는 저장된 챕터 입구로 돌아가며 나이, 각성, 진입 시 장비와 누적 기록을 복원합니다. 현재 방의 전투 중간 상태는 챕터 입구에서 다시 시작합니다.
 - 저장 파일은 Windows의 `%LOCALAPPDATA%\EscapeDimension\checkpoint.json`입니다. 새 게임에서 컷신이 끝나거나 건너뛰면 이어하기 기록이 새 캠페인으로 바뀝니다.
 
@@ -105,6 +106,8 @@ Shift를 누르면 이동키 방향으로 구르며, 이동키를 누르지 않�
 ## 실행 방법
 
 Python 3.10 이상과 Windows 환경을 사용합니다. 이 PC에서는 Python 3.14.3으로 확인했습니다.
+
+엔딩만 미리 보려면 `python main.py --ending` 또는 `EscapeDimension.exe --ending`으로 실행합니다.
 
 `실행.bat`을 더블 클릭하면 `.venv`를 준비하고 `main.py`를 실행합니다.
 명령으로 실행하려면 다음을 사용합니다.
