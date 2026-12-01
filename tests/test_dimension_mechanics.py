@@ -1,10 +1,39 @@
 import unittest
 
-from core import Actor, Game, Grenade
+from core import Actor, Game, Grenade, ROLL_DURATION, ROLL_SPEED
 from hazards import Seam
 
 
 class DimensionMechanicsTests(unittest.TestCase):
+    def test_roll_uses_screen_direction_avoids_damage_and_respects_cooldown(self):
+        game=Game();game.start();game.set_mode(3)
+        game.grace=0
+        game.obstacles=[];game.crates=[];game.seams=[]
+        game.player.x,game.player.y=350,400
+        self.assertTrue(game.start_roll((0,1)))
+        self.assertFalse(game.hurt_player())
+        self.assertFalse(game.start_roll((1,0)))
+        for _ in range(6):game.tick(.04)
+        self.assertAlmostEqual(game.player.y,400+ROLL_SPEED*ROLL_DURATION)
+        self.assertTrue(game.hurt_player())
+        for _ in range(15):game.tick(.05)
+        self.assertTrue(game.start_roll((-1,0)))
+
+    def test_roll_cannot_cross_pit_or_locked_gate(self):
+        game=Game();game.room_index=2;game.load_room()
+        game.enemies=[]
+        game.player.x=620
+        self.assertTrue(game.start_roll((1,0)))
+        for _ in range(6):game.tick(.04)
+        self.assertLess(game.player.x,game.gravity_lock.gate[0])
+        self.assertFalse(game.gravity_lock.passed)
+        game.seams=[Seam((540,154,756,550))]
+        game.player.x=490
+        for _ in range(16):game.tick(.05)
+        self.assertTrue(game.start_roll((1,0)))
+        for _ in range(6):game.tick(.04)
+        self.assertEqual(game.player.x,525)
+
     def test_gravity_lock_needs_2d_and_rewinds_weight_smoothly(self):
         game=Game()
         game.room_index=2

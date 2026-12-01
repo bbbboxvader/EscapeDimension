@@ -22,8 +22,8 @@ def key(code):
         e=SDL_Event();e.type=kind;e.key.type=kind;e.key.keysym.sym=code
         SDL_PushEvent(ctypes.byref(e))
     app.events()
-def click(x,y,kind=p.SDL_MOUSEBUTTONDOWN):
-    e=SDL_Event();e.type=kind;e.button.type=kind;e.button.button=1
+def click(x,y,kind=p.SDL_MOUSEBUTTONDOWN,button=1):
+    e=SDL_Event();e.type=kind;e.button.type=kind;e.button.button=button
     e.button.x=round(x);e.button.y=800-round(y)
     SDL_PushEvent(ctypes.byref(e));app.events()
 def chapter(index):
@@ -70,7 +70,7 @@ try:
     app.draw()
     check('camera_scrolls_past_original_room',app.camera.x>1100)
     target=app.camera.to_screen(2240,324)
-    click(*target)
+    click(*target,button=3)
     aim=app.world_mouse
     check('mouse_screen_to_world_after_scroll',abs(aim[0]-2240)<1 and abs(aim[1]-324)<1)
     g.tick(.04,aim=aim)

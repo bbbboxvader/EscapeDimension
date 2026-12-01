@@ -24,7 +24,7 @@ class CombatChanges(unittest.TestCase):
             g.bullets=[Bullet(555,324,900,0,'enemy')]
             g.update_bullets(.05)
             self.assertEqual(g.player.hp,hp)
-            for _ in range(15):g.tick(.05)
+            for _ in range(17):g.tick(.05)
         self.assertEqual(g.state,'dead')
         g.retry();self.assertEqual(g.player.hp,3)
 

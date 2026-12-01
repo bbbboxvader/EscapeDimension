@@ -16,7 +16,7 @@ def check(name,condition):
 def chapter(index):
     app.game.start();app.game.room_index=index;app.game.load_room();app.game.set_mode(3)
 def click(x,y,kind):
-    e=SDL_Event();e.type=kind;e.button.type=kind;e.button.button=1;e.button.x=round(x);e.button.y=800-round(y)
+    e=SDL_Event();e.type=kind;e.button.type=kind;e.button.button=3;e.button.x=round(x);e.button.y=800-round(y)
     SDL_PushEvent(ctypes.byref(e));app.events()
 def key(code):
     for kind in (p.SDL_KEYDOWN,p.SDL_KEYUP):

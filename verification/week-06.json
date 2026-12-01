@@ -1,0 +1,10 @@
+{
+  "rule_tests": 126,
+  "source_sdl_checks": 82,
+  "packaged_sdl_checks": 82,
+  "campaign_sdl_checks": 22,
+  "boss_sdl_checks": 17,
+  "executable_sha256": "dae2653ee93981b654c08a265024c812c9f77544ddb5dcf035e2a990b9576860",
+  "archive_sha256": "41993212b48b580c19f503801670c475287665bff232f6ab8933dd1c24e32bbe",
+  "demo_seconds": 18.5
+}

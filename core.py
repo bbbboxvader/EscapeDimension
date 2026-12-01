@@ -26,6 +26,9 @@ SIGHT_HALF_ANGLE = pi/7
 MAX_GRENADES = 4
 BOSS_SHIFT_COOLDOWN = 7.0
 KNIFE_THROW_COOLDOWN = .8
+ROLL_DURATION = .24
+ROLL_COOLDOWN = .85
+ROLL_SPEED = 640.
 DEATH_DURATION = .8
 ENEMY_BULLET_SPEED = 320.0
 BLAST_RADIUS = 148.0
@@ -240,6 +243,8 @@ class Game:
         self.knife_throws = 0
         self.knife_throw_left = 0.0
         self.melee_left = 0.0
+        self.roll_left = self.roll_cooldown = 0.
+        self.roll_direction = (1.,0.)
         self.kills = 0
         self.total_deaths = 0
         self.streak = 0
@@ -460,8 +465,10 @@ class Game:
         self.time_left = 0.0
         self.time_frozen = False
         self.knife_throw_left = self.melee_left = 0.0
+        self.roll_left = self.roll_cooldown = 0.
+        self.roll_direction = (1.,0.)
         self.clear = False
-        self.grace = 1.2
+        self.grace = 1.8 if self.room_index<3 else 1.2
         self._nav_signature = None
         self._nav_cache = {}
         if retry:
@@ -554,13 +561,30 @@ class Game:
         self.events.append("death")
 
     def hurt_player(self):
-        if self.state != "playing" or self.grace > 0 or self.player.hurt_left > 0:
+        if (self.state!="playing" or self.grace>0 or self.player.hurt_left>0
+                or self.roll_left>0):
             return False
         self.player.hp -= 1
-        self.player.hurt_left = .65
+        self.player.hurt_left = .8
         self.events.append("hit")
         if self.player.hp == 0:
             self.die()
+        return True
+
+    def start_roll(self, move):
+        """Move in screen coordinates so rotated rooms keep the same controls."""
+        if self.state!="playing" or self.roll_cooldown>0:
+            return False
+        x,y=move
+        if self.mode==2:
+            y=0
+        if abs(x)+abs(y)<.001:
+            angle=(self.player.facing-self.view_turn*2)*pi/4
+            x,y=cos(angle),0 if self.mode==2 else sin(angle)
+        self.roll_direction=unit(x,y)
+        self.roll_left=ROLL_DURATION
+        self.roll_cooldown=ROLL_COOLDOWN
+        self.events.append('roll')
         return True
 
     def retry(self):
@@ -729,7 +753,7 @@ class Game:
 
     @gravity_frame
     def throw_knife(self,aim):
-        if self.state!='playing' or not self.knife_owned or self.knife_throw_left>0:
+        if self.state!='playing' or not self.knife_owned or self.knife_throw_left>0 or self.roll_left>0:
             return False
         x,y=self.player.x,self.player.y+24
         dx,dy=unit(aim[0]-x,aim[1]-y)
@@ -758,13 +782,14 @@ class Game:
 
     @gravity_frame
     def melee(self, aim):
-        if self.state!='playing' or not self.knife_owned or self.melee_left>0:
+        if self.state!='playing' or not self.knife_owned or self.melee_left>0 or self.roll_left>0:
             return False
         x,y=self.player.x,self.player.y+24
         dx,dy=unit(aim[0]-x,aim[1]-y)
         end=(x+dx*76,y+dy*76)
         self.knife_contact(x,y,*end)
-        self.effects.append([*end,.22,'slash'])
+        self.effects.append([*end,.22,'melee'])
+        self.events.append('swing')
         self.melee_left=.38
         return True
 
@@ -1214,7 +1239,7 @@ class Game:
                 e.winding=e.timer<=.38
                 if e.timer<=0:
                     self.fire_guard(e, e.look_angle, min(520,ENEMY_BULLET_SPEED+self.room_index*25))
-                    e.timer=max(.48,.86-self.room_index*.025)
+                    e.timer=1.06-self.room_index*.075 if self.room_index<3 else max(.48,.86-self.room_index*.025)
                     e.winding=False
                 if e.kind=='grenadier':
                     e.grenade_left-=dt
@@ -1378,13 +1403,15 @@ class Game:
         self.player.facing = direction_index(aim[0]-self.player.x,aim[1]-self.player.y-24,self.mode)
         self.elapsed += dt
         self.hint_left = max(0, self.hint_left-dt)
+        self.roll_cooldown=max(0,self.roll_cooldown-dt)
         if self.mode == 4:
             self.time_left -= dt
             if self.time_left <= 0:
                 self.leave_time()
                 if self.state != "playing":
                     return
-        mx, my = move
+        rolling=self.roll_left>0
+        mx,my=self.roll_direction if rolling else move
         if self.mode!=2 and self.view_turn and not self._local_depth:mx,my=turn_point(mx,my,-self.view_turn)
         if self.mode == 2:
             my = 0
@@ -1392,7 +1419,8 @@ class Game:
         if length > 1:
             mx, my = mx/length, my/length
         before = self.player.x, self.player.y
-        self.move_actor(self.player, mx*self.speed*dt, my*self.speed*dt, dt, self.mode == 2)
+        travel=ROLL_SPEED*min(dt,self.roll_left) if rolling else self.speed*dt
+        self.move_actor(self.player,mx*travel,my*travel,dt,self.mode==2)
         moving = hypot(self.player.x-before[0], self.player.y-before[1]) > .01
         self.time_frozen = self.mode == 4 and not moving
         world_dt = 0.0 if self.time_frozen else dt
@@ -1432,3 +1460,5 @@ class Game:
             self.events.append("clear")
         if self.clear and self.player.x >= self.right-29:
             self.next_room()
+        if rolling:
+            self.roll_left=max(0,self.roll_left-dt)
