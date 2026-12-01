@@ -1513,7 +1513,7 @@ class Game:
             self.clear = True
             if self.room_index==5 and not self.awakened:
                 self.awakened=True;self.events.append('rewind')
-            self.message('각성 해금! 4D에서 Z/X 회전 / Enter 다음 챕터' if self.room_index==5 else '관제창 파괴! 레이저 정지 / Enter 탈출' if self.command_window else '챕터 클리어! Enter 또는 오른쪽 출구로 다음 챕터',30)
+            self.message('각성 해금! 4D에서 Z/X 회전 / Enter 다음 챕터' if self.room_index==5 else '관제창 파괴! 레이저 정지 / 엔딩 재생' if self.command_window else '챕터 클리어! Enter 또는 오른쪽 출구로 다음 챕터',30)
             self.events.append("clear")
         if self.clear and self.player.x >= self.right-29:
             self.next_room()

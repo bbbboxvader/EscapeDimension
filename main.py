@@ -51,8 +51,10 @@ CYAN = (5, 150, 177)
 RED = (216, 81, 72)
 PURPLE = (121, 90, 185)
 PAPER = (250, 248, 241)
-MENU_CENTERS = (229, 154)
-MENU_LEFT, MENU_RIGHT, MENU_HALF_HEIGHT = 106, 541, 31
+MENU_CENTERS = (250, 185, 120)
+MENU_LEFT, MENU_RIGHT, MENU_HALF_HEIGHT = 106, 541, 27
+CHAPTER_COLUMNS = 3
+ENDING_TRANSITION_DELAY = .9
 
 
 class App:
@@ -96,6 +98,8 @@ class App:
         self.intro = IntroPlayer(ASSETS/'intro')
         self.ending = IntroPlayer(ASSETS/'ending')
         self.ending_played = False
+        self.ending_preview = False
+        self.ending_wait = 0.
         self.motion_atlases = {'idle':self.characters}
         self.motion_atlases['elite']=self.elite_gunner
         for name in ('walk_player','walk_enemy','reload_player','death_both','knife_enemy'):
@@ -134,11 +138,11 @@ class App:
                 self.game.tick(.001)
         if getattr(args,'chapter',None) and not args.smoke:self.start_game()
         if getattr(args,'ending',False):
-            self.game.state='won'
-            self.start_ending_if_won()
+            self.preview_ending()
 
     def start_game(self):
         self.ending_played = False
+        self.ending_wait = 0.
         self.game.start()
         if self.selected_chapter:
             self.game.room_index=self.selected_chapter
@@ -162,10 +166,18 @@ class App:
         if self.menu=='home':
             if self.menu_focus==0:
                 self.menu, self.menu_focus='campaign',0
-            else:
+            elif self.menu_focus==1:
                 self.help=True
+            else:
+                self.preview_ending()
+        elif self.menu=='chapters':
+            self.selected_chapter=self.menu_focus
+            self.campaign_active=False
+            self.start_game()
         elif self.menu_focus==0:
             self.intro.start(api.audio_on and not self.muted)
+        elif self.menu_focus==2:
+            self.menu,self.menu_focus='chapters',self.selected_chapter
         elif self.saved_game:
             self.saved_game.restore(self.game)
             self.campaign_active=True
@@ -194,15 +206,38 @@ class App:
         self.game.events[:]=[event for event in self.game.events if event!='win']
         return True
 
+    def preview_ending(self):
+        self.ending.start(api.audio_on and not self.muted)
+        self.ending_preview=True
+        self.keys.clear()
+
+    def finish_ending_playback(self):
+        self.ending.stop()
+        if self.ending_preview:
+            self.ending_preview=False
+            self.menu,self.menu_focus='home',2
+
     def advance_ending(self, dt):
         if self.ending.active:
             self.ending.elapsed+=dt
             if self.ending.elapsed>=self.ending.duration:
-                self.ending.stop()
+                self.finish_ending_playback()
+
+    def update_final_transition(self, dt):
+        game=self.game
+        if game.state=='playing' and game.clear and game.command_window and game.command_window.hp==0:
+            if not self.paused and not self.help:
+                self.ending_wait+=dt
+                if self.ending_wait>=ENDING_TRANSITION_DELAY:
+                    game.next_room()
+        else:
+            self.ending_wait=0.
+        self.start_ending_if_won()
 
     def return_from_ending(self):
         self.game.state='title'
         self.ending_played=False
+        self.ending_wait=0.
         self.campaign_active=False
         self.checkpoint_player=None
         self.menu,self.menu_focus='home',0
@@ -211,6 +246,8 @@ class App:
         if key==p.SDLK_ESCAPE:
             if self.help:
                 self.help=False
+            elif self.menu=='chapters':
+                self.menu,self.menu_focus='campaign',2
             elif self.menu=='campaign':
                 self.menu, self.menu_focus='home',0
             else:
@@ -220,17 +257,33 @@ class App:
         elif key==p.SDLK_m:
             self.muted=not self.muted
         elif not self.help:
-            if key in (p.SDLK_UP,p.SDLK_DOWN,p.SDLK_w,p.SDLK_s):
-                self.menu_focus=1-self.menu_focus
-            elif key==p.SDLK_RETURN:
+            if key==p.SDLK_RETURN:
                 self.activate_menu()
+            elif self.menu=='chapters':
+                offsets={p.SDLK_LEFT:-1,p.SDLK_RIGHT:1,p.SDLK_UP:-CHAPTER_COLUMNS,
+                         p.SDLK_DOWN:CHAPTER_COLUMNS,p.SDLK_a:-1,p.SDLK_d:1,
+                         p.SDLK_w:-CHAPTER_COLUMNS,p.SDLK_s:CHAPTER_COLUMNS}
+                self.menu_focus=(self.menu_focus+offsets.get(key,0))%len(self.game.levels)
+            elif key in (p.SDLK_UP,p.SDLK_w):
+                self.menu_focus=(self.menu_focus-1)%len(MENU_CENTERS)
+            elif key in (p.SDLK_DOWN,p.SDLK_s):
+                self.menu_focus=(self.menu_focus+1)%len(MENU_CENTERS)
+
+    def menu_box(self, index):
+        if self.menu=='chapters':
+            row,col=divmod(index,CHAPTER_COLUMNS)
+            x,y=MENU_LEFT+col*149,257-row*47
+            return x,y-19,x+137,y+19
+        center=MENU_CENTERS[index]
+        return MENU_LEFT,center-MENU_HALF_HEIGHT,MENU_RIGHT,center+MENU_HALF_HEIGHT
 
     def menu_button_at(self, point):
         x,y=point
-        if MENU_LEFT<=x<=MENU_RIGHT:
-            for index,center in enumerate(MENU_CENTERS):
-                if abs(y-center)<=MENU_HALF_HEIGHT:
-                    return index
+        count=len(self.game.levels) if self.menu=='chapters' else len(MENU_CENTERS)
+        for index in range(count):
+            left,bottom,right,top=self.menu_box(index)
+            if left<=x<=right and bottom<=y<=top:
+                return index
         return None
 
     def follow_camera(self):
@@ -482,6 +535,10 @@ class App:
                 was_down=event.key in self.keys
                 self.keys.add(event.key)
                 key=event.key
+                if self.ending_preview:
+                    if key==p.SDLK_ESCAPE and not was_down:
+                        self.finish_ending_playback()
+                    continue
                 if self.ending_played and self.game.state=='won':
                     if key==p.SDLK_ESCAPE and self.ending.active and not was_down:
                         self.ending.stop()
@@ -535,7 +592,7 @@ class App:
                     elif key==p.SDLK_RIGHT: self.game.select_rewind(1)
             elif event.type == p.SDL_MOUSEMOTION:
                 self.mouse=(event.x,HEIGHT-event.y)
-                if self.game.state=='title' and not self.intro.active and not self.help:
+                if self.game.state=='title' and not self.intro.active and not self.ending_preview and not self.help:
                     button=self.menu_button_at(self.mouse)
                     if button is not None:
                         self.menu_focus=button
@@ -543,7 +600,7 @@ class App:
                 if self.game.mode==4:self.game.select_rewind(-event.y)
             elif event.type == p.SDL_MOUSEBUTTONDOWN:
                 self.mouse=(event.x,HEIGHT-event.y)
-                if self.intro.active:
+                if self.intro.active or self.ending_preview:
                     continue
                 if self.help:
                     if event.button==1 and 300<=self.mouse[0]<=980 and 185<=self.mouse[1]<=231:
@@ -995,7 +1052,7 @@ class App:
         if g.clear:
             self.rect(g.right-31,g.bottom+7,g.right-7,g.bottom+82,CYAN)
             self.text("NEXT",g.right-57,g.bottom+97,16,CYAN)
-            self.text('관제창 파괴 / Enter 탈출' if g.command_window else 'CHAPTER CLEAR / Enter 다음 챕터',370,510 if g.command_window else 574,26,CYAN)
+            self.text('관제창 파괴 / 엔딩 재생' if g.command_window else 'CHAPTER CLEAR / Enter 다음 챕터',370,510 if g.command_window else 574,26,CYAN)
         else:
             self.line(g.right-5,g.bottom+6,g.right-5,g.bottom+70,(186,184,174))
         mx,my=self.mouse
@@ -1063,28 +1120,42 @@ class App:
         self.text("DIMENSION",101,446,66,pale)
         self.line(106,397,548,397,ice,160)
         self.text("차원을 바꾸고, 시야를 피해 탈출하세요.",106,354,20,pale)
+        if self.menu=='chapters':
+            name=self.game.levels[self.menu_focus]['name']
+            self.text(f'{self.menu_focus+1:02}챕터  {name}',106,311,23,ice)
+            for index in range(len(self.game.levels)):
+                box=self.menu_box(index)
+                left,bottom,right,top=box
+                selected=index==self.menu_focus
+                self.rect(*box,(19,83,98) if selected else (15,34,52),True)
+                self.rect(*box,ice if selected else (79,111,125))
+                self.text(f'{index+1:02}챕터',left+36,(bottom+top)/2,18,pale)
+            self.text('방향키 선택 · Enter 시작 · Esc 뒤로',106,77,14,ice)
+            return
         self.text("2D 중력    3D 자유 이동    4D 시간 정지",106,304,18,ice)
         if self.menu=='home':
             options=(('게임 시작','새 게임 또는 이어하기',True),
-                     ('도움말','조작 방법과 차원 규칙',True))
+                     ('도움말','조작 방법과 차원 규칙',True),
+                     ('엔딩 미리 보기','최종 챕터의 결말 애니메이션',True))
         else:
             previous=self.saved_game
             record=(f'{previous.chapter+1}챕터 · {self.game.levels[previous.chapter]["name"]} · {previous.age}세'
                     if previous else '저장된 기록이 없습니다')
             options=(('새 게임','각성 컷신을 보고 1챕터부터 시작',True),
-                     ('이어하기',record,bool(previous)))
+                     ('이어하기',record,bool(previous)),
+                     ('챕터 선택','원하는 챕터에서 연습',True))
         for index,(label,detail,enabled) in enumerate(options):
             center=MENU_CENTERS[index]
             focused=index==self.menu_focus and not self.help
             border=ice if focused and enabled else (79,111,125)
             fill=(19,83,98) if focused and enabled else (15,34,52)
-            box=(MENU_LEFT,center-MENU_HALF_HEIGHT,MENU_RIGHT,center+MENU_HALF_HEIGHT)
+            box=self.menu_box(index)
             self.rect(*box,fill,True)
             self.rect(*box,border)
             self.text(label,MENU_LEFT+19,center+10,23,pale if enabled else (135,154,165))
             self.text(detail,MENU_LEFT+19,center-14,14,ice if enabled else (135,154,165))
         self.text('↑ ↓ 선택  ·  Enter 확인  ·  Esc '+('종료' if self.menu=='home' else '뒤로'),
-                  106,98,14,ice)
+                  106,77,14,ice)
 
     def draw_intro(self):
         SDL_SetRenderDrawColor(api.renderer,8,14,24,255)
@@ -1095,7 +1166,7 @@ class App:
         self.text('Esc  건너뛰기',1043,52,18,(193,210,229))
 
     def draw(self):
-        if self.ending_played and self.game.state=='won':
+        if self.ending_preview or (self.ending_played and self.game.state=='won'):
             SDL_SetRenderDrawColor(api.renderer,5,8,15,255)
             SDL_RenderClear(api.renderer)
             if self.ending.active:
@@ -1196,7 +1267,7 @@ class App:
                     step=min(dt,1/60)
                     self.game.tick(step,move,aim)
                     dt-=step
-            self.start_ending_if_won()
+            self.update_final_transition(elapsed)
             self.save_checkpoint()
             for event in self.game.events:
                 sound=self.sounds.get(event)
@@ -1237,6 +1308,17 @@ class App:
         check('title_help_opens_on_click',self.help and self.game.state=='title')
         mouse(p.SDL_MOUSEBUTTONDOWN,440,206)
         check('title_help_closes_on_click',not self.help)
+        press(p.SDLK_DOWN);press(p.SDLK_RETURN)
+        check('title_can_preview_ending_by_keyboard',self.ending_preview and self.ending.active
+              and self.game.state=='title' and self.checkpoints.read() is None)
+        self.advance_ending(self.ending.duration)
+        check('ending_preview_returns_to_title_when_finished',not self.ending_preview
+              and not self.ending.active and self.game.state=='title')
+        mouse(p.SDL_MOUSEBUTTONDOWN,245,MENU_CENTERS[2])
+        check('title_can_preview_ending_by_mouse',self.ending_preview and self.ending.active)
+        press(p.SDLK_ESCAPE)
+        check('escape_closes_preview_without_starting_game',not self.ending.active
+              and not self.ending_preview and self.game.state=='title')
         mouse(p.SDL_MOUSEBUTTONDOWN,245,MENU_CENTERS[0])
         check('game_start_opens_campaign_menu',self.menu=='campaign' and self.game.state=='title')
         mouse(p.SDL_MOUSEBUTTONDOWN,245,MENU_CENTERS[1])
@@ -1261,6 +1343,19 @@ class App:
         press(p.SDLK_RETURN);press(p.SDLK_DOWN);press(p.SDLK_RETURN)
         check('continue_restores_checkpoint_without_intro',self.game.state=='playing'
               and self.game.room_index==1 and self.game.age==23 and not self.intro.active)
+        saved=self.checkpoints.read()
+        self.game=Game(ROOT/'levels.json')
+        self.menu,self.menu_focus='home',0
+        press(p.SDLK_RETURN)
+        mouse(p.SDL_MOUSEBUTTONDOWN,245,MENU_CENTERS[2])
+        check('campaign_menu_opens_chapter_selection',self.menu=='chapters' and self.game.state=='title')
+        press(p.SDLK_UP);press(p.SDLK_RIGHT);press(p.SDLK_RIGHT)
+        self.draw()
+        check('chapter_grid_keyboard_reaches_final_chapter',self.menu_focus==11)
+        left,bottom,right,top=self.menu_box(11)
+        mouse(p.SDL_MOUSEBUTTONDOWN,(left+right)/2,(bottom+top)/2)
+        check('chapter_selection_starts_chapter_twelve',self.game.room_index==11 and self.game.state=='playing')
+        check('chapter_practice_preserves_checkpoint',not self.campaign_active and self.checkpoints.read()==saved)
         self.game=Game(ROOT/'levels.json')
         self.menu, self.menu_focus='campaign',0
         self.campaign_active=False
@@ -1403,8 +1498,10 @@ class App:
         check('retry_keeps_awakening_resets_view',g.awakened and g.view_turn==0 and g.state=='playing')
         g.damage_window(g.command_window.hp)
         g.tick(.02)
-        press(p.SDLK_RETURN)
-        check('final_clear_enters_ending',g.state=='won' and self.ending.active)
+        self.update_final_transition(.4)
+        check('final_clear_briefly_shows_shattered_window',g.state=='playing' and not self.ending.active)
+        self.update_final_transition(.51)
+        check('final_clear_automatically_enters_ending',g.state=='won' and self.ending.active)
         self.advance_ending(self.ending.duration-.1)
         self.draw()
         check('ending_draws_final_frame_sheet',self.ending.sheet_number
