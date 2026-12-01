@@ -361,7 +361,7 @@ class App:
 
     def follow_camera(self):
         game=self.game
-        arena=game.room['arena'] if game.command_window else game.bounds if game.room_index==5 else None
+        arena=game.bounds if game.command_window or game.room_index==5 else None
         self.camera.follow(game.player,game.bounds,arena,game.view_turn)
 
     @property
@@ -876,9 +876,9 @@ class App:
 
     def minimap(self):
         g=self.game
-        width,height=230,92
+        width,height=(92 if g.command_window else 230),92
         left,bottom=WIDTH-14-width,HEIGHT-14-height
-        ml,mb,mr,mt=g.room['arena'] if g.command_window else g.bounds
+        ml,mb,mr,mt=g.bounds
         sx=width/(mr-ml);sy=height/(mt-mb)
         def point(x,y):return left+(x-ml)*sx,bottom+(y-mb)*sy
         self.rect(left-4,bottom-4,left+width+4,bottom+height+4,(12,20,31),True,165)
@@ -1788,16 +1788,23 @@ class App:
         self.verify_waist_connections(check)
         # Keep the new input/physics paths inside the packaged EXE self-test too.
         self.game.start();self.game.room_index=11;self.game.load_room()
-        g=self.game;g.grace=100;g.player.x=2900
+        g=self.game;g.grace=100
+        left,bottom,right,top=g.movement_bounds()
+        window_left,window_bottom,window_right,window_top=g.command_window.box
+        window_x,window_y=(window_left+window_right)/2,(window_bottom+window_top)/2
+        g.player.x=right-30
         check('late_chapter_preview_has_awakening',g.awakened)
-        g.grenades=[Grenade(2544,300,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
+        check('final_combat_area_is_square',right-left==top-bottom)
+        g.grenades=[Grenade(window_x,window_bottom-248,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
         press(p.SDLK_4);press(p.SDLK_x)
         check('x_rotates_awakened_four_d',g.view_turn==1 and g.mode==4)
         before=g.grenades[0].fuse;g.tick(.02);self.draw()
         check('rotated_world_keeps_bomb_frozen',g.grenades[0].fuse==before and g.time_frozen)
         check('rotated_arena_fits_screen',self.camera.scale<1)
-        sx,sy=self.camera.to_screen(2544,590);wx,wy=self.camera.to_world(sx,sy)
-        check('rotated_aim_round_trip',abs(wx-2544)<.001 and abs(wy-590)<.001)
+        sx,sy=self.camera.to_screen(window_x,window_y);wx,wy=self.camera.to_world(sx,sy)
+        check('rotated_aim_round_trip',abs(wx-window_x)<.001 and abs(wy-window_y)<.001)
+        l,b,r,t=self.camera.box(g.command_window.box)
+        check('rotated_command_window_remains_visible',0<=l<r<=WIDTH and 0<=b<t<=HEIGHT)
         press(p.SDLK_x);check('x_turns_window_below_bomb',g.view_turn==2)
         press(p.SDLK_2);check('two_d_keeps_rotated_gravity',g.mode==2 and g.view_turn==2)
         for _ in range(80):

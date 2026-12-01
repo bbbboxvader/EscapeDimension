@@ -64,18 +64,20 @@ try:
     check('dense_active_pattern_has_a_safe_cell',g.state=='playing')
     capture('commander-barrage-active')
     chapter(11);g=app.game
-    g.grenades=[Grenade(2544,300,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
+    l,b,r,t=g.command_window.box
+    window_x,window_y=(l+r)/2,(b+t)/2
+    g.grenades=[Grenade(window_x,b-248,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
     key(p.SDLK_4);key(p.SDLK_x);g.tick(.01)
     before=(g.grenades[0].fuse,g.grenades[0].age,g.command_window.hp)
     capture('rotation-90')
-    x,y=app.camera.to_screen(2544,590);wx,wy=app.camera.to_world(x,y)
-    check('rotated_mouse_inverse_matches_window',abs(wx-2544)<.001 and abs(wy-590)<.001)
+    x,y=app.camera.to_screen(window_x,window_y);wx,wy=app.camera.to_world(x,y)
+    check('rotated_mouse_inverse_matches_window',abs(wx-window_x)<.001 and abs(wy-window_y)<.001)
     check('all_final_arena_visible_at_90_degrees',app.camera.scale<1)
     for _ in range(10):g.tick(.02)
     check('rotated_four_d_still_freezes_bomb',before==(g.grenades[0].fuse,g.grenades[0].age,g.command_window.hp))
     key(p.SDLK_x);capture('rotation-180-frozen')
     check('two_turns_put_window_below_bomb',g.view_turn==2 and g.grenades[0].redirected)
-    g.player.x=2900;key(p.SDLK_2)
+    g.player.x=g.movement_bounds()[2]-30;key(p.SDLK_2)
     for _ in range(80):
         g.tick(.02)
         if g.command_window.hp<36:break

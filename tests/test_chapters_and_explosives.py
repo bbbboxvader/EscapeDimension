@@ -21,11 +21,17 @@ class CampaignTests(unittest.TestCase):
         bosses=[]
         for i in range(12):
             g.room_index=i;g.load_room()
-            if i==5:
+            if i in (5,11):
                 self.assertEqual(g.right-g.left,g.top-g.bottom)
             else:
                 self.assertGreaterEqual(g.right-g.left,2*(RIGHT-LEFT))
-            self.assertGreaterEqual(g.top-g.bottom,2*(TOP-BOTTOM))
+            if i==11:
+                l,b,r,t=g.movement_bounds()
+                self.assertEqual(r-l,t-b)
+                self.assertEqual(t,g.command_window.box[1])
+                self.assertTrue(all(l<x<r and b<y<t for x,y in g.supplies))
+            else:
+                self.assertGreaterEqual(g.top-g.bottom,2*(TOP-BOTTOM))
             for e in g.enemies:
                 if e.kind in BOSS_KINDS:bosses.append((i+1,e.kind,e.hp))
         self.assertEqual(bosses,[(6,'midboss',18),(12,'finalboss',36)])

@@ -20,8 +20,8 @@ class CommanderStageTests(unittest.TestCase):
 
     def test_player_knife_chips_window_once_and_stays_recoverable(self):
         g=final_stage();x=(g.command_window.box[0]+g.command_window.box[2])/2
-        g.player.x,g.player.y=x,430
-        g.throw_knife((x,700))
+        g.player.x,g.player.y=x,g.command_window.box[1]-118
+        g.throw_knife((x,g.command_window.box[3]))
         for _ in range(7):g.tick(.05)
         self.assertEqual(g.command_window.hp,30)
         self.assertEqual(g.enemies[0].hp,30)
@@ -44,8 +44,9 @@ class CommanderStageTests(unittest.TestCase):
         self.assertEqual(w.hp,36);self.assertTrue(boss.alive)
 
     def test_warning_line_is_safe_until_beam_activates(self):
-        g=final_stage();x,y=g.player.x,g.player.y
-        g.lasers=[LaserBeam(x,545,x,157,'top',warning=1,age=.8)]
+        g=final_stage();x=g.player.x
+        _,bottom,_,top=g.movement_bounds()
+        g.lasers=[LaserBeam(x,top-3,x,bottom+3,'top',warning=1,age=.8)]
         for _ in range(3):g.tick(.05)
         self.assertEqual(g.state,'playing')
         g.tick(.05);g.tick(.01)
@@ -97,16 +98,17 @@ class CommanderStageTests(unittest.TestCase):
         self.assertEqual(g.mode,3)
 
     def test_player_cannot_walk_into_control_room(self):
-        g=final_stage();g.player.x=500;g.player.y=1100
+        g=final_stage()
+        g.player.y=g.command_window.box[3]-5
         g.move_actor(g.player,0,0,.02)
         l,b,r,t=g.movement_bounds(g.player)
         self.assertGreaterEqual(g.player.x,l+16)
         self.assertLessEqual(g.player.box[3],g.command_window.box[1])
 
     def test_camera_is_locked_to_arena_for_all_player_positions(self):
-        g=final_stage();c=Camera();arena=g.room['arena']
-        c.follow(g.player,g.bounds,arena);before=c.x,c.y
-        g.player.x+=350;g.player.y+=150;c.follow(g.player,g.bounds,arena)
+        g=final_stage();c=Camera()
+        c.follow(g.player,g.bounds,g.bounds);before=c.x,c.y
+        g.player.x+=300;g.player.y+=150;c.follow(g.player,g.bounds,g.bounds)
         self.assertEqual(before,(c.x,c.y))
 
 class EliteSoldierTests(unittest.TestCase):

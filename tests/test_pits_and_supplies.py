@@ -50,7 +50,7 @@ class SupplyBoxes(unittest.TestCase):
         supports=[r for r in g.obstacles+[s.box for s in g.seams if not s.broken]
                   if x+20>r[0] and x-20<r[2]]
         foot=y-SUPPLY_HALF
-        return abs(foot-g.bottom)<.5 or any(abs(foot-r[3])<.5 for r in supports)
+        return abs(foot-g.movement_bounds()[1])<.5 or any(abs(foot-r[3])<.5 for r in supports)
 
     def test_every_supply_rests_on_something_in_2d(self):
         for index in range(len(Game().levels)):

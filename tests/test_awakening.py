@@ -73,8 +73,10 @@ class AwakeningTests(unittest.TestCase):
         self.assertEqual(before,(bomb.fuse,bomb.age));self.assertTrue(g.time_frozen)
 
     def test_rotated_two_d_bomb_falls_into_glass_and_damages_it(self):
-        g=arena(11);g.player.x=2900;g.grace=0;g.laser_clock=g.bomb_clock=100
-        g.grenades=[Grenade(2544,300,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
+        g=arena(11);g.grace=0;g.laser_clock=g.bomb_clock=100
+        g.player.x=g.movement_bounds()[2]-30
+        l,b,r,_=g.command_window.box
+        g.grenades=[Grenade((l+r)/2,b-248,0,0,fuse=3,flight_time=10,source=g.enemies[0])]
         g.set_mode(4);g.rotate_view(1);g.rotate_view(1);g.set_mode(2)
         for _ in range(80):
             g.tick(.02)
@@ -84,7 +86,8 @@ class AwakeningTests(unittest.TestCase):
         self.assertEqual(g.view_turn,2)
 
     def test_unturned_hostile_explosion_cannot_damage_glass(self):
-        g=arena(11);g.explode(Grenade(2544,550,0,0))
+        g=arena(11);l,b,r,_=g.command_window.box
+        g.explode(Grenade((l+r)/2,b+2,0,0))
         self.assertEqual(g.command_window.hp,36)
 
     def test_commander_throws_bombs_and_shoots_denser_waves(self):
@@ -112,14 +115,20 @@ class AwakeningTests(unittest.TestCase):
 
     def test_camera_round_trip_and_full_rotated_arena_fit(self):
         g=arena(11);c=Camera()
+        field=g.movement_bounds()
+        self.assertEqual(field[2]-field[0],field[3]-field[1])
+        glass=g.command_window.box
         for turn in range(4):
-            c.follow(g.player,g.bounds,g.room['arena'],turn)
-            for p in ((2544,300),(2344,548),(3108,666)):
+            c.follow(g.player,g.bounds,g.bounds,turn)
+            for p in (g.room['spawn'],glass[:2],glass[2:]):
                 back=c.to_world(*c.to_screen(*p))
                 self.assertAlmostEqual(back[0],p[0]);self.assertAlmostEqual(back[1],p[1])
-            l,b,r,t=c.box(g.room['arena'])
-            self.assertGreaterEqual(l,0-.001);self.assertLessEqual(r,1280+.001)
-            self.assertGreaterEqual(b,0-.001);self.assertLessEqual(t,800+.001)
+            l,b,r,t=c.box(field)
+            self.assertAlmostEqual(r-l,t-b)
+            for area in (field,glass):
+                l,b,r,t=c.box(area)
+                self.assertGreaterEqual(l,0-.001);self.assertLessEqual(r,1280+.001)
+                self.assertGreaterEqual(b,0-.001);self.assertLessEqual(t,800+.001)
 
     def test_rotation_keeps_authored_maps_and_world_cover_unchanged(self):
         g=arena(6);g.obstacles=[(900,154,960,330)];before=g.obstacles[:];room=g.room.copy()
