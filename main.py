@@ -56,6 +56,10 @@ PURPLE = (121, 90, 185)
 PAPER = (250, 248, 241)
 MENU_CENTERS = (229, 154)
 TIMELINE = (440, 840, 740)
+# Screen-right fist of each unarmed walk frame, in pixels of a 256px atlas cell (origin top-left).
+HAND_POINTS = {0: (175, 163), 1: (177, 158), 2: (171, 170), 3: (172, 162),
+               4: (178, 159), 5: (179, 155), 6: (171, 170), 7: (172, 170)}
+KNIFE_GRIP = 4      # handle centre, in sprite pixels from the pommel end
 PAUSE_BUTTONS = ((300, 276, 620, 340), (660, 276, 980, 340))
 MENU_LEFT, MENU_RIGHT, MENU_HALF_HEIGHT = 106, 541, 31
 
@@ -112,6 +116,7 @@ class App:
         for name in ('walk_player','walk_enemy','reload_player','death_both','knife_enemy'):
             self.motion_atlases[name] = p.load_image(str(ASSETS/(name+'.png')))
         self.motion_atlases['patient']=p.load_image(str(ASSETS/'patient_cartoon.png'))
+        self.knife_image=p.load_image(str(ASSETS/'knife_held.png'))
         fonts = [Path("C:/Windows/Fonts/malgun.ttf"), Path(os.getenv("PICO2D_DATA_PATH", ""))/"ConsolaMalgun.TTF",
                  Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
         self.fontpath = next((f for f in fonts if f.is_file()), None)
@@ -438,6 +443,41 @@ class App:
         else:
             self.character_frame(frame,actor.x,actor.y+(18+bob)*scale,84,alpha,atlas)
 
+    @staticmethod
+    def hand_point(frame, flip, x, y, size):
+        """Screen position of the knife hand for a walk frame drawn centred at (x, y)."""
+        hx,hy=HAND_POINTS[frame%8]
+        dx=(hx/256-.5)*size
+        return x+(-dx if flip else dx),y+(.5-hy/256)*size
+
+    def draw_knife(self, x, y, ux, uy, alpha=255, grip=True, scale=1.):
+        """Pixel knife sprite pointing along (ux, uy); (x, y) is the handle if grip, else the centre."""
+        image=self.knife_image
+        length=math.hypot(ux,uy) or 1;ux,uy=ux/length,uy/length
+        w,h=image.w*scale,image.h*scale
+        offset=(w/2-KNIFE_GRIP*scale) if grip else 0
+        SDL_SetTextureAlphaMod(image.texture,int(clamp(alpha,0,255)))
+        image.composite_draw(math.atan2(uy,ux),'v' if ux<0 else '',x+ux*offset,y+uy*offset,w,h)
+        SDL_SetTextureAlphaMod(image.texture,255)
+
+    def held_knife(self, frame, flip, x, y, alpha, aim):
+        """Grip the knife in the fist: the blade follows the aim like a wrist, never bending backwards."""
+        g=self.game;scale=self.scene_scale
+        size=84*scale
+        hx,hy=self.hand_point(frame,flip,x,y,size)
+        side=-1 if flip else 1
+        column=frame%4
+        if column==2:          # seen from behind: blade raised beside the body
+            ux,uy=side*.55,.85
+        elif column==3:        # seen from the front: held low at the side
+            ux,uy=side*.6,-.8
+        else:                  # profile and three-quarter views follow the aim pitch
+            ax,ay=aim
+            pitch=math.atan2(ay,max(abs(ax),1e-3)) if g.mode!=2 else g.player_look_pitch*1.2
+            pitch=clamp(pitch,-.9,.9)-.3
+            ux,uy=side*math.cos(pitch),math.sin(pitch)
+        self.draw_knife(hx,hy,ux,uy,alpha,True,scale)
+
     def player_actor(self, actor, facing, dx, dy, alpha):
         g=self.game
         scale=self.scene_scale
@@ -477,25 +517,14 @@ class App:
                 pitch=clamp(torso_angle(vx,vy)*.24,-.25,.25)
                 self.character_frame(frame,x,y+18*scale,84,alpha,'patient',pitch,action_flip)
             return
+        bob=abs(math.sin(actor.walk_distance*.14))*1.5 if actor.moving and g.mode!=2 else 0
+        if g.knife_owned:
+            # Drawn first so the fist closes over the handle.
+            self.held_knife(frame,flip,x,y+(18+bob)*scale,alpha,(dx,dy))
         if g.mode==2:
             self.patient_gaze(frame,x,y+18*scale,alpha,flip)
         else:
-            bob=abs(math.sin(actor.walk_distance*.14))*1.5 if actor.moving else 0
             self.character_frame(frame,x,y+(18+bob)*scale,84,alpha,'patient',flip=flip)
-        if g.knife_owned:
-            if g.mode==2:
-                side=-1 if flip else 1
-                pitch=g.player_look_pitch*.45
-                ux,uy=side*math.cos(pitch),math.sin(pitch)
-                hx,hy=x+side*18*scale,y+(6 if frame==0 else 10)*scale
-            else:
-                length=math.hypot(dx,dy) or 1
-                ux,uy=dx/length,dy/length
-                hx,hy=x+ux*15*scale,y+(22+uy*15)*scale
-            self.line(hx,hy,hx+ux*7*scale,hy+uy*7*scale,INK,alpha)
-            self.line(hx+ux*6*scale,hy+uy*6*scale,hx+ux*20*scale,hy+uy*20*scale,(48,83,105),alpha)
-            self.line(hx+ux*7*scale-uy,hy+uy*7*scale+ux,
-                      hx+ux*19*scale,hy+uy*19*scale,(224,240,244),alpha)
 
     def special_actor(self,actor,alpha):
         group={'grenadier':0,'midboss':1,'finalboss':2}[actor.kind]
@@ -1008,10 +1037,9 @@ class App:
                     self.line(knife.x-dx*back-dy*2,knife.y-dy*back+dx*2,knife.x-dx*(back+12),knife.y-dy*(back+12)+dx*2,trail,120-i*20)
             if knife.returning:
                 p.draw_circle(knife.x,knife.y,round(13+3*math.sin(self.ui_time*30)),*PURPLE,150,False)
-            color=CYAN if knife.fall_distance>=80 else (106,119,130)
-            self.line(knife.x-dx*length*.5,knife.y-dy*length*.5,knife.x+dx*length,knife.y+dy*length,color)
-            self.line(knife.x-dx*length*.5-dy*3,knife.y-dy*length*.5+dx*3,knife.x+dx*length,knife.y+dy*length,(204,220,225))
-            self.line(knife.x-dx*length,knife.y-dy*length,knife.x-dx*length*.45,knife.y-dy*length*.45,(106,72,43))
+            if knife.fall_distance>=80:
+                p.draw_circle(knife.x,knife.y,round(16*self.scene_scale),*CYAN,170,False)
+            self.draw_knife(knife.x,knife.y,dx,dy,255,False,self.scene_scale)
             if not knife.returning and math.hypot(knife.x-g.player.x,knife.y-g.player.y)<104*self.scene_scale:
                 self.text('E',knife.x-5,knife.y+25,16,CYAN)
         for e in g.enemies:
