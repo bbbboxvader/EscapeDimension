@@ -1401,8 +1401,7 @@ class App:
     def title(self):
         pale=(224,238,243)
         ice=(133,224,231)
-        self.map_art(0,640,400,WIDTH,HEIGHT,crop=.72)
-        self.character_frame(11,1008,399,450,atlas='patient',flip=True)
+        self.map_art(0,640,400,WIDTH,HEIGHT)
         self.rect(60,60,1220,740,(117,190,207),False,150)
         self.rect(61,72,614,670,(9,25,40),True,172)
         self.text("격리실 탈출 기록",106,611,20,ice)
