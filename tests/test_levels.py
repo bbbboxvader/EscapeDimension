@@ -72,10 +72,17 @@ class RoomEntryTests(unittest.TestCase):
             game = self.room(index)
             game.set_mode(3)
             left,bottom,right,top=game.movement_bounds(game.player)
+            free = game.movement_solids()
+            # Rooms with phase fences are built to be crossed by switching: a cell
+            # counts as open if either 3D or 2D lets the body stand there.
+            game.mode = 2
+            flat = game.movement_solids() if game.phases or game.springs else free
+            game.mode = 3
             def clear(x, y):
                 box = (x-16, y-23, x+16, y+49)
                 return (left+16 <= x <= right-16 and bottom+22 <= y <= top-49
-                        and not any(game.overlap(box, r) for r in game.movement_solids()))
+                        and (not any(game.overlap(box, r) for r in free)
+                             or not any(game.overlap(box, r) for r in flat)))
             start = (int(game.player.x), int(game.player.y))
             todo, seen = deque([start]), {start}
             while todo:

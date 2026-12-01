@@ -64,16 +64,21 @@ class CombatChanges(unittest.TestCase):
         g.obstacles=[(650,270,675,400)]
         g.update_enemies(.02);self.assertFalse(g.bullets)
         g.obstacles=[]
-        g.update_enemies(.02)
-        self.assertEqual(len(g.bullets),1)
+        # A short wind-up telegraph precedes the spray.
+        for _ in range(20):g.update_enemies(.02)
+        self.assertFalse(g.bullets)
+        for _ in range(5):g.update_enemies(.02)
+        self.assertGreaterEqual(len(g.bullets),1)
         self.assertAlmostEqual(hypot(g.bullets[0].vx,g.bullets[0].vy),320)
 
     def test_guard_reloads_every_36_shots_with_unlimited_reserve(self):
         g=arena();g.set_mode(3);g.grace=0;g.player.x,g.player.y=500,300
         e=Actor(740,300,'sentry',timer=0,facing=4);g.enemies=[e]
         for _ in range(2):
-            for _ in range(ENEMY_MAGAZINE):
-                e.timer=0;g.update_enemies(.02)
+            # Full auto: the whole magazine goes out in one continuous burst (~3 seconds).
+            for _ in range(200):
+                g.update_enemies(.02)
+                if not e.ammo:break
             self.assertEqual(e.ammo,0)
             count=len(g.bullets)
             for _ in range(30):g.update_enemies(.05)
