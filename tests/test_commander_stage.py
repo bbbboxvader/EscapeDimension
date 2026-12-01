@@ -22,7 +22,7 @@ class CommanderStageTests(unittest.TestCase):
         g=final_stage();x=(g.command_window.box[0]+g.command_window.box[2])/2
         g.player.x,g.player.y=x,430
         g.throw_knife((x,700))
-        for _ in range(5):g.update_crates(.05)
+        for _ in range(7):g.tick(.05)
         self.assertEqual(g.command_window.hp,30)
         self.assertEqual(g.enemies[0].hp,30)
         self.assertFalse(g.knives[0].direct)

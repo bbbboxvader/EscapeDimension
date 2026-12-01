@@ -40,8 +40,13 @@ try:
     check('x_rotates_clockwise_only_in_four_d',g.view_turn==1 and g.mode==4)
     key(p.SDLK_z);check('z_reverses_rotation',g.view_turn==0)
     key(p.SDLK_3);key(p.SDLK_x);check('rotation_is_locked_outside_four_d',g.view_turn==0)
-    key(p.SDLK_f);check('f_throws_single_knife',not g.knife_owned and len(g.knives)==1)
-    key(p.SDLK_f);check('cannot_throw_second_knife',len(g.knives)==1)
+    g.knives[0].x,g.knives[0].y=g.player.x+25,g.player.y
+    key(p.SDLK_e)
+    for _ in range(18):g.tick(.05)
+    key(p.SDLK_f);key(p.SDLK_f)
+    check('duplicate_input_during_windup_is_ignored',g.knife_owned and not g.knives)
+    for _ in range(3):g.tick(.05)
+    check('f_throws_single_knife',not g.knife_owned and len(g.knives)==1)
     g.knives[0].x,g.knives[0].y=g.player.x+25,g.player.y
     key(p.SDLK_e);check('e_recovers_knife',g.knife_owned and not g.knives)
     chapter(11);g=app.game;g.damage_window(24);g.update_command_stage(.01);g.spawn_laser_wave()

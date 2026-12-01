@@ -34,7 +34,8 @@ from sdl2 import (SDL_SetWindowTitle, SDL_SetRenderDrawColor, SDL_RenderClear,
 from core import (Game, WIDTH, HEIGHT, LEFT, RIGHT, BOTTOM, TOP, clamp,
                   ENEMY_RELOAD_TIME, DEATH_DURATION, ROLL_DURATION, ROLL_COOLDOWN,
                   BOSS_KINDS, Grenade)
-from visuals import direction_index, atlas_region, motion_frame, torso_angle, deform_upper_point
+from visuals import (direction_index, atlas_region, motion_frame, torso_angle,
+                     deform_upper_point, patient_knife_frame, patient_walk_frame)
 from camera import Camera
 from space import turn_point
 
@@ -79,7 +80,7 @@ class App:
         self.motion_atlases['elite']=self.elite_gunner
         for name in ('walk_player','walk_enemy','reload_player','death_both','knife_enemy'):
             self.motion_atlases[name] = p.load_image(str(ASSETS/(name+'.png')))
-        self.motion_atlases['patient']=p.load_image(str(ASSETS/'patient_walk.png'))
+        self.motion_atlases['patient']=p.load_image(str(ASSETS/'patient_cartoon.png'))
         fonts = [Path("C:/Windows/Fonts/malgun.ttf"), Path(os.getenv("PICO2D_DATA_PATH", ""))/"ConsolaMalgun.TTF",
                  Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
         self.fontpath = next((f for f in fonts if f.is_file()), None)
@@ -162,15 +163,15 @@ class App:
         self.atlas.clip_composite_draw(col*self.cw, (1-row)*self.ch, self.cw,self.ch,0,"h" if flip else "",x,y,size,size)
         SDL_SetTextureAlphaMod(self.atlas.texture,255)
 
-    def character_frame(self, frame, x, y, size=84, alpha=255, atlas='idle', angle=0):
+    def character_frame(self, frame, x, y, size=84, alpha=255, atlas='idle', angle=0, flip=False):
         size*=self.scene_scale
         image = self.motion_atlases[atlas]
         region = atlas_region(frame, image.w, image.h)
         SDL_SetTextureAlphaMod(image.texture, int(clamp(alpha,0,255)))
-        image.clip_composite_draw(*region,angle,'',x,y,size,size)
+        image.clip_composite_draw(*region,angle,'h' if flip else '',x,y,size,size)
         SDL_SetTextureAlphaMod(image.texture,255)
 
-    def upper_mesh(self, image, region, x, y, size, alpha, angle, side):
+    def upper_mesh(self, image, region, x, y, size, alpha, angle, side, flip=False):
         """Continuous textured mesh with a fixed waist and flexible arm weights."""
         sx,sy,sw,sh=region
         columns,rows=16,14
@@ -184,7 +185,7 @@ class App:
                 vertex=vertices[row*(columns+1)+col]
                 vertex.position.x=x+dx*size;vertex.position.y=HEIGHT-y-dy*size
                 vertex.color.r=vertex.color.g=vertex.color.b=255;vertex.color.a=alpha
-                vertex.tex_coord.x=(sx+fx*sw)/image.w
+                vertex.tex_coord.x=(sx+(1-fx if flip else fx)*sw)/image.w
                 vertex.tex_coord.y=(image.h-sy-fy*sh)/image.h
         indices=(ctypes.c_int*(columns*rows*6))()
         for row in range(rows):
@@ -195,7 +196,7 @@ class App:
         if SDL_RenderGeometry(api.renderer,image.texture,vertices,len(vertices),indices,len(indices))!=0:
             raise RuntimeError('Character mesh rendering failed')
 
-    def character_layers(self, upper, lower, x, y, size=84, alpha=255, angle=0):
+    def character_layers(self, upper, lower, x, y, size=84, alpha=255, angle=0, flip=False):
         """Keep the belt attached while independently animating torso and legs."""
         size*=self.scene_scale
         bottom=y-size/2
@@ -206,18 +207,19 @@ class App:
             SDL_SetTextureAlphaMod(image.texture,alpha)
             if part=='legs':
                 height=size*cut/sh
-                image.clip_draw(sx,sy,sw,cut,x,bottom+height/2,size,height+2)
+                image.clip_composite_draw(sx,sy,sw,cut,0,'h' if flip else '',
+                                          x,bottom+height/2,size,height+2)
             else:
                 overlap=min(4,cut)
                 height=size*(sh-cut+overlap)/sh
                 waist=bottom+size*.45
                 offset=height/2-size*overlap/sh
                 if abs(angle)>.001:
-                    side=1 if frame%8==0 else -1
-                    self.upper_mesh(image,(sx,sy,sw,sh),x,y,size,alpha,angle,side)
+                    side=-1 if flip else 1 if name=='patient' or frame%8==0 else -1
+                    self.upper_mesh(image,(sx,sy,sw,sh),x,y,size,alpha,angle,side,flip)
                 else:
-                    image.clip_draw(sx,sy+cut-overlap,sw,sh-cut+overlap,
-                                    x,waist+offset,size,height)
+                    image.clip_composite_draw(sx,sy+cut-overlap,sw,sh-cut+overlap,
+                                              0,'h' if flip else '',x,waist+offset,size,height)
             SDL_SetTextureAlphaMod(image.texture,255)
 
     def actor(self, actor, target, player=False, alpha=255):
@@ -252,7 +254,7 @@ class App:
         g=self.game
         scale=self.scene_scale
         self.player_facing=facing
-        frame=facing+(int(actor.walk_distance/30)%2)*8
+        frame,flip=patient_walk_frame(facing,int(actor.walk_distance/30)%2)
         self.player_motion=('patient',frame)
         self.player_layers=None
         x,y=actor.x,actor.y
@@ -260,27 +262,37 @@ class App:
         if not actor.alive:
             t=clamp(actor.death_elapsed/DEATH_DURATION,0,1)
             self.player_motion=('patient_fall',min(3,int(t*4)))
-            self.character_frame(frame,x,y+(16-22*t)*scale,84,alpha,'patient',-math.pi/2*t)
+            self.character_frame(frame,x,y+(16-22*t)*scale,84,alpha,'patient',-math.pi/2*t,flip)
             return
         if g.roll_left>0:
             t=1-g.roll_left/ROLL_DURATION
             rx,ry=g.roll_direction
-            direction=direction_index(rx,ry,g.mode)
+            roll_frame,roll_flip=patient_walk_frame(direction_index(rx,ry,g.mode))
             angle=-math.copysign(2*math.pi*t,rx if abs(rx)>.1 else ry)
             tuck=math.sin(math.pi*t)
-            self.character_frame(direction,x-rx*25*scale,y+(10-ry*25-10*tuck)*scale,
-                                 76-20*tuck,60,'patient',angle+.30)
-            self.character_frame(direction,x,y+(15-13*tuck)*scale,84-25*tuck,alpha,'patient',angle)
+            self.character_frame(roll_frame,x-rx*25*scale,y+(10-ry*25-10*tuck)*scale,
+                                 76-20*tuck,60,'patient',angle+.30,roll_flip)
+            self.character_frame(roll_frame,x,y+(15-13*tuck)*scale,
+                                 84-25*tuck,alpha,'patient',angle,roll_flip)
             return
         if actor.hurt_left and int(self.ui_time*18)%2:
             alpha=min(alpha,120)
+        if g.knife_action:
+            action=g.knife_action
+            vx,vy=action.direction
+            action_flip=vx<0 if abs(vx)>.001 else flip
+            frame=patient_knife_frame(action.kind,action.elapsed)
+            self.player_motion=(action.kind,frame)
+            pitch=clamp(torso_angle(vx,vy)*.24,-.25,.25)
+            self.character_frame(frame,x,y+18*scale,84,alpha,'patient',pitch,action_flip)
+            return
         if g.mode==2:
             angle=torso_angle(dx,dy)
-            self.character_layers(('patient',frame),('patient',frame),x,y+18*scale,84,alpha,angle)
+            self.character_layers(('patient',frame),('patient',frame),x,y+18*scale,84,alpha,angle,flip)
             self.player_layers={'upper':('patient',frame),'lower':('patient',frame),'angle':angle}
         else:
             bob=abs(math.sin(actor.walk_distance*.14))*1.5 if actor.moving else 0
-            self.character_frame(frame,x,y+(18+bob)*scale,84,alpha,'patient')
+            self.character_frame(frame,x,y+(18+bob)*scale,84,alpha,'patient',flip=flip)
         if g.knife_owned:
             length=math.hypot(dx,dy) or 1
             ux,uy=dx/length,dy/length
@@ -402,11 +414,11 @@ class App:
         self.line(endx,endy,endx-dx*9-dy*5,endy-dy*9+dx*5,color,alpha)
         self.line(endx,endy,endx-dx*9+dy*5,endy-dy*9-dx*5,color,alpha)
 
-    def map_art(self, index, x, y, width, height, alpha=255):
+    def map_art(self, index, x, y, width, height, alpha=255, crop=1):
         atlas=self.facility_art
         w,h=atlas.w//2,atlas.h//2
         SDL_SetTextureAlphaMod(atlas.texture,alpha)
-        atlas.clip_draw(index%2*w,(1-index//2)*h,w,h,x,y,width,height)
+        atlas.clip_draw(index%2*w,(1-index//2)*h,round(w*crop),h,x,y,width,height)
         SDL_SetTextureAlphaMod(atlas.texture,255)
 
     def background(self):
@@ -472,7 +484,9 @@ class App:
             x=79+34*i
             self.rect(x,80,x+26,99,RED if i<g.player.hp else (217,212,204),True)
         knife_label='E 칼 회수'
-        if g.knife_owned:
+        if g.knife_action and g.knife_action.kind=='throw' and g.knife_owned:
+            knife_label='칼 투척 중'
+        elif g.knife_owned:
             knife_label=f'칼 준비 {g.knife_throw_left:.1f}초' if g.knife_throw_left else '칼 소지'
         self.text(knife_label,79,59,16,CYAN)
         self.text(f'G 수류탄 {g.grenade_stock}',79,35,16,MUTED)
@@ -581,6 +595,8 @@ class App:
             x,y=point(obj.x,obj.y);vx,vy=vector(obj.vx,obj.vy)
             return replace(obj,x=x,y=y,vx=vx,vy=vy)
         g.player=actor(real.player);g.enemies=[actor(e) for e in real.enemies]
+        if real.knife_action:
+            g.knife_action=replace(real.knife_action,direction=vector(*real.knife_action.direction))
         g.crates=[moving(c) for c in real.crates];g.knives=[moving(k) for k in real.knives]
         g.obstacles=[box(r) for r in real.obstacles];g.reinforced={box(r) for r in real.reinforced}
         g.seams=[replace(s,box=box(s.box)) for s in real.seams]
@@ -673,7 +689,9 @@ class App:
             points=g.rewind_points()
             for i,(_,x,y,safe) in enumerate(points):
                 p.draw_circle(x,y,15 if i==g.selected else 9,*(PURPLE if safe else RED),100,False)
-                if i==g.selected:self.character_frame(direction_index(self.mouse[0]-x,self.mouse[1]-y-24,g.mode),x,y+18,84,78,'patient')
+                if i==g.selected:
+                    frame,flip=patient_walk_frame(direction_index(self.mouse[0]-x,self.mouse[1]-y-24,g.mode))
+                    self.character_frame(frame,x,y+18,84,78,'patient',flip=flip)
         self.draw_dimension_objects()
         for points,alert in self.vision_outlines:
             self.draw_vision(points,alert)
@@ -858,7 +876,8 @@ class App:
     def title(self):
         pale=(224,238,243)
         ice=(133,224,231)
-        self.map_art(0,640,400,WIDTH,HEIGHT)
+        self.map_art(0,640,400,WIDTH,HEIGHT,crop=.72)
+        self.character_frame(11,1008,399,450,atlas='patient',flip=True)
         self.rect(60,60,1220,740,(117,190,207),False,150)
         self.rect(61,230,614,670,(9,25,40),True,172)
         self.text("격리실 탈출 기록",106,611,20,ice)
@@ -878,25 +897,26 @@ class App:
         self.background()
         if self.args.smoke and self.args.smoke_scene=='motions':
             self.text('CHARACTER MOTION / FRAME PREVIEW',100,625,26,INK)
-            rows=[('WALK', 'patient', [0,8,4,12]),
-                  ('GUARD', 'walk_enemy', [0,8,4,12]),
-                  ('DEATH', 'death_both', [0,1,2,3])]
-            for row,(label,atlas,frames) in enumerate(rows):
+            rows=[('이동', [0,4,1,5]),
+                  ('휘두르기', [8,9,10,11]),
+                  ('투척', [12,13,14,15])]
+            for row,(label,frames) in enumerate(rows):
                 y=510-row*145
                 self.text(label,105,y,16,CYAN)
                 for col,frame in enumerate(frames):
-                    self.character_frame(frame,365+col*210,y,132,atlas=atlas)
-            self.text('2D: LEFT / RIGHT     3D + 4D: EIGHT DIRECTIONS',100,95,16,MUTED)
+                    self.character_frame(frame,365+col*210,y,132,atlas='patient')
+            self.text('좌클릭 휘두르기   ·   우클릭 투척',100,95,16,MUTED)
         elif self.args.smoke and self.args.smoke_scene=='directions':
             self.text('8-DIRECTION CHARACTER ATLAS',100,624,26,INK)
             self.text('PLAYER / MOUSE AIM     ·     ENEMY / TARGET TRACKING',100,590,16,MUTED)
             names=('E','NE','N','NW','W','SW','S','SE')
             for i in range(8):
                 x=150+i*140
-                self.character_frame(i,x,447,132,atlas='patient')
+                frame,flip=patient_walk_frame(i)
+                self.character_frame(frame,x,447,132,atlas='patient',flip=flip)
                 self.text(names[i],x-10,345,16,CYAN)
                 self.character_frame(i+8,x,254,132)
-            self.text('Python + pico2d / fixed camera, eight distinct facing images',100,95,18,MUTED)
+            self.text('2D 좌우 방향   ·   3D와 4D 여덟 방향 조준',100,95,18,MUTED)
         elif self.game.state=="title":self.title()
         else:
             self.world();self.hud()
@@ -1012,9 +1032,17 @@ class App:
         press(p.SDLK_q);check('key_q_throw',self.game.held is None)
         mouse(p.SDL_MOUSEBUTTONDOWN,1050,420)
         check('left_mouse_swings_without_releasing_knife',self.game.knife_owned and self.game.melee_left>0)
+        self.draw();check('melee_starts_in_windup_pose',self.player_motion==('melee',8))
+        for _ in range(2):self.game.tick(.04)
+        self.draw();check('melee_plays_sweep_pose_on_impact',self.player_motion==('melee',9))
+        for _ in range(5):self.game.tick(.05)
         mouse(p.SDL_MOUSEBUTTONDOWN,1050,420,button=3)
+        self.draw();check('throw_starts_with_knife_in_hand',self.player_motion==('throw',12) and self.game.knife_owned)
+        for _ in range(3):self.game.tick(.05)
+        self.draw();check('throw_renders_empty_hand_at_release',self.player_motion==('throw',14))
         check('right_mouse_throws_knife',not self.game.knife_owned and self.game.knives[0].direct)
         press(p.SDLK_e)
+        for _ in range(4):self.game.tick(.05)
         app_aim=self.camera.to_screen(self.game.player.x,self.game.player.y+120)
         self.mouse=app_aim
         press(p.SDLK_c)
@@ -1088,6 +1116,7 @@ class App:
         check('gravity_counter_bomb_damages_glass',g.command_window.hp==30)
         check('counter_bomb_preserves_knife',g.knife_owned)
         press(p.SDLK_f);press(p.SDLK_f)
+        for _ in range(3):g.tick(.05)
         check('f_throws_only_one_knife',len(g.knives)==1 and not g.knife_owned)
         g.knives[0].x,g.knives[0].y=g.player.x,g.player.y
         press(p.SDLK_e);check('e_recovers_single_knife',g.knife_owned and not g.knives)

@@ -1,7 +1,24 @@
 """Pure direction and atlas geometry shared by the renderer and tests."""
 from math import atan2, floor, pi, sin, cos
+from bisect import bisect_right
 
 DIRECTIONS = ('E', 'NE', 'N', 'NW', 'W', 'SW', 'S', 'SE')
+KNIFE_FRAME_ENDS = {
+    'melee': (.055, .125, .195, .28),
+    'throw': (.065, .135, .205, .31),
+}
+KNIFE_IMPACT_TIME = {'melee': KNIFE_FRAME_ENDS['melee'][0], 'throw': KNIFE_FRAME_ENDS['throw'][1]}
+
+
+def patient_walk_frame(facing, phase=0):
+    """Return a cartoon tile and whether the right-facing pose needs mirroring."""
+    columns = (0, 1, 2, 1, 0, 3, 3, 3)
+    return phase*4+columns[facing], facing in (3, 4, 5)
+
+
+def patient_knife_frame(kind, elapsed):
+    start = 8 if kind=='melee' else 12
+    return start + min(3, bisect_right(KNIFE_FRAME_ENDS[kind], elapsed))
 
 
 def torso_angle(dx, dy):

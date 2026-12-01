@@ -80,7 +80,7 @@ class DimensionMechanicsTests(unittest.TestCase):
         self.assertFalse(game.safe_position(665,220))
         game.set_mode(2)
         game.throw_knife((700,200))
-        game.tick(.05)
+        for _ in range(3):game.tick(.05)
         self.assertTrue(game.seams[0].broken)
         for _ in range(10):game.tick(.05,(1,0))
         self.assertFalse(game.set_mode(3))
